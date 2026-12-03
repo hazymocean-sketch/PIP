@@ -4,14 +4,14 @@ import { useRef, useState } from "react";
 import { Hint } from "./client";
 
 type Opt = { value: string; label: string };
-type Phase = "idle" | "starting" | "running" | "done" | "error";
+type Phase = "idle" | "starting" | "running" | "done" | "error" | "picking";
 
 export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors: Opt[]; locations: string[]; providerLabel: string | null }) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("idle");
   const [queries, setQueries] = useState<string[]>([]);
   const [step, setStep] = useState(0);
-  const [stats, setStats] = useState({ created: 0, skipped: 0, issues: 0 });
+  const [stats, setStats] = useState<{ created: number; skipped: number; issues: number; picking?: boolean }>({ created: 0, skipped: 0, issues: 0 });
   const [eta, setEta] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -30,31 +30,35 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
       if (!s.provider) { router.push(`/research/${s.sessionId}?ok=${encodeURIComponent("Manual mode: open the search links, then add what you find")}`); return; }
       setQueries(s.queries); setPhase("running"); started.current = Date.now();
       const totals = { created: 0, skipped: 0, errors: [] as string[] };
+      let picking = false, found = 0;
       for (let i = 0; i < s.queries.length; i++) {
         setStep(i);
         const t0 = Date.now();
         try {
           const r = await fetch("/api/discovery/query", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, query: s.queries[i] }) });
-          const j = (await r.json()) as { created: number; skipped: number; errors: string[] };
+          const j = (await r.json()) as { created: number; skipped: number; staged?: number; errors: string[] };
           totals.created += j.created ?? 0; totals.skipped += j.skipped ?? 0; totals.errors.push(...(j.errors ?? []));
+          if (typeof j.staged === "number") { picking = true; found += j.staged; }
         } catch { totals.errors.push(`Search “${s.queries[i]}” could not be reached`); }
-        setStats({ created: totals.created, skipped: totals.skipped, issues: totals.errors.length });
+        setStats({ created: picking ? found : totals.created, skipped: totals.skipped, issues: totals.errors.length, picking });
         const avg = (Date.now() - started.current) / (i + 1);
         setEta(Math.max(0, Math.round((avg * (s.queries.length - i - 1)) / 1000)));
         void t0;
       }
       setStep(s.queries.length);
-      await fetch("/api/discovery/finish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, ...totals }) });
+      if (picking) setPhase("picking");
+      const fin = await fetch("/api/discovery/finish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, ...totals }) }).then((r) => r.json()).catch(() => ({}));
       setPhase("done");
-      setTimeout(() => router.push(`/research/${s.sessionId}?ok=${encodeURIComponent(`${totals.created} new discoveries saved · ${totals.skipped} duplicates skipped`)}`), 1600);
+      const msg = picking ? `AI kept the best ${fin.created ?? 0} of ${found} results · ${fin.shortLead ?? 0} short lead time` : `${totals.created} new discoveries saved · ${totals.skipped} duplicates skipped`;
+      setTimeout(() => router.push(`/research/${s.sessionId}?ok=${encodeURIComponent(msg)}`), 1600);
     } catch (err) {
       setError((err as Error).message); setPhase("error");
     }
   }
 
   const total = queries.length || 1;
-  const pct = phase === "done" ? 100 : phase === "running" ? Math.round((step / total) * 100) : 0;
-  const busy = phase === "starting" || phase === "running";
+  const pct = phase === "done" ? 100 : phase === "picking" ? 95 : phase === "running" ? Math.round((step / total) * 90) : 0;
+  const busy = phase === "starting" || phase === "running" || phase === "picking";
 
   return (
     <form onSubmit={onSubmit} className="stack" style={{ gap: 12 }}>
@@ -76,16 +80,16 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
         <div className="search-progress" role="status" aria-live="polite">
           <div className="sp-top">
             <span className={`sp-pulse${phase === "done" ? " done" : ""}`} />
-            <span className="sp-state">{phase === "starting" ? "Preparing searches…" : phase === "done" ? "Search complete" : `Searching the web via ${providerLabel ?? "search"}…`}</span>
+            <span className="sp-state">{phase === "starting" ? "Preparing searches…" : phase === "picking" ? "AI picking the best finds…" : phase === "done" ? "Search complete" : `Searching the web via ${providerLabel ?? "search"}…`}</span>
             <span className="sp-pct">{pct}<small>%</small></span>
           </div>
           <div className="sp-bar"><span style={{ width: `${pct}%` }} className={phase === "done" ? "done" : ""} /></div>
           <div className="sp-meta">
-            {phase === "running" && queries[step] ? <span className="sp-q">Search {step + 1} of {queries.length}: “{queries[step]}”</span> : <span className="sp-q">{phase === "done" ? `Opening results…` : " "}</span>}
+            {phase === "running" && queries[step] ? <span className="sp-q">Search {step + 1} of {queries.length}: “{queries[step]}”</span> : <span className="sp-q">{phase === "picking" ? "AI is reading every result and picking the best (short-lead first)…" : phase === "done" ? `Opening results…` : " "}</span>}
             <span className="sp-eta">{phase === "running" ? (eta === null ? "estimating time…" : eta > 0 ? `~${eta}s left` : "almost done") : ""}</span>
           </div>
           <div className="sp-stats">
-            <span><b>{stats.created}</b> new</span><span><b>{stats.skipped}</b> duplicates skipped</span>{stats.issues ? <span className="bad"><b>{stats.issues}</b> issues</span> : null}
+            <span><b>{stats.created}</b> {stats.picking ? "results found" : "new"}</span>{stats.picking ? null : <span><b>{stats.skipped}</b> duplicates skipped</span>}{stats.issues ? <span className="bad"><b>{stats.issues}</b> issues</span> : null}
           </div>
           {phase === "done" && sessionId ? <a className="btn sm" href={`/research/${sessionId}`}>View results now</a> : null}
         </div>

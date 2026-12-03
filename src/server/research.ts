@@ -125,17 +125,24 @@ export function manualSearchLinks(query: string) {
 }
 
 /** template: a sector slug, "custom" (only the typed words), or null = pick from the sector (or the general list). */
-type DiscoveryParams = { title: string; query: string | null; sectorId: string | null; location: string | null; dateFrom: string | null; dateTo: string | null; template?: string | null };
-export const MAX_QUERIES = 6;
+type DiscoveryParams = { title: string; query: string | null; sectorId: string | null; location: string | null; dateFrom: string | null; dateTo: string | null; template?: string | null;
+  /** How many discoveries to keep when the AI picks (scheduled runs: 5). */ keep?: number };
+export const MAX_QUERIES = 6; // sector searches per run (+3 short-lead searches when the AI picks)
 
 /** Step 1: create the session and decide which queries will run. */
 export async function startDiscoverySession(params: DiscoveryParams) {
   const provider = getSearchProvider();
   const template = params.template ?? (await sectorSlugFor(params.sectorId));
-  const queries = buildQueries(params.query, params.location, template).slice(0, provider ? MAX_QUERIES : 20);
+  let queries = buildQueries(params.query, params.location, template).slice(0, provider ? MAX_QUERIES : 20);
+  // With the AI connected, results are staged and the AI picks the best (short-lead first) when the run finishes
+  const { getAIProvider } = await import("./ai/providers");
+  const { KEEP_MANUAL, shortLeadQueries } = await import("./curate");
+  const picking = !!provider && !!getAIProvider();
+  if (picking && template !== "custom") queries = [...queries, ...shortLeadQueries(template, params.location)];
   const [session] = await db.insert(researchSessions).values({
     kind: "discovery", title: params.title, query: queries.join("\n"), sectorId: params.sectorId, location: params.location,
     dateFrom: params.dateFrom, dateTo: params.dateTo, provider: provider?.id ?? "manual", status: provider ? "running" : "open",
+    candidates: picking ? { keep: params.keep ?? KEEP_MANUAL, items: [] } : null,
   }).returning();
   return { session, queries, provider: provider ? { id: provider.id, label: provider.label } : null };
 }
@@ -147,6 +154,15 @@ export async function runDiscoveryQuery(sessionId: string, q: string) {
   if (!session) throw new Error("Session not found");
   let created = 0, skipped = 0; const errors: string[] = [];
   if (!provider) return { created, skipped, errors: ["No search provider connected"] };
+  if (session.candidates) {
+    // AI-pick mode: stage the results; nothing is saved until the run finishes
+    try {
+      const results = await provider.search(q, { maxResults: 6 });
+      const staged = results.filter((r) => r.url).map((r) => ({ title: (r.title || r.url).slice(0, 300), url: r.url, snippet: r.snippet?.slice(0, 1200) ?? null, publishedAt: r.publishedAt ?? null, sourceName: r.sourceName ?? null, query: q }));
+      if (staged.length) await db.execute(sql`update research_sessions set candidates = jsonb_set(candidates, '{items}', coalesce(candidates->'items', '[]'::jsonb) || ${JSON.stringify(staged)}::jsonb) where id = ${sessionId}`);
+      return { created: 0, skipped: 0, staged: staged.length, errors };
+    } catch (e) { errors.push(`Search “${q}” failed: ${((e as Error).message || "").slice(0, 160)}`); return { created, skipped, staged: 0, errors }; }
+  }
   try {
     const results = await provider.search(q, { maxResults: 8 });
     for (const r of results) {
@@ -172,12 +188,24 @@ export async function runDiscoveryQuery(sessionId: string, q: string) {
 /** Step 3: write the summary report and close the session. */
 export async function finishDiscoverySession(sessionId: string, totals: { created: number; skipped: number; errors: string[] }) {
   const provider = getSearchProvider();
-  if (!provider) return;
+  if (!provider) return totals;
+  const [session] = await db.select().from(researchSessions).where(eq(researchSessions.id, sessionId));
+  if (session?.candidates) {
+    const { pickDiscoveries, pickReport } = await import("./curate");
+    const st = await pickDiscoveries(sessionId);
+    const report = st ? pickReport(st, session.candidates.keep) : "Nothing to pick.";
+    await db.update(researchSessions).set({
+      status: totals.errors.length && !st?.kept ? "failed" : "completed", candidates: null, updatedAt: new Date(),
+      report: `Automated search via ${provider.label}, picked by AI.\n${report}${totals.errors.length ? `\n\nIssues (${totals.errors.length}):\n${totals.errors.join("\n")}` : ""}`,
+    }).where(eq(researchSessions.id, sessionId));
+    return { ...totals, created: st?.kept ?? 0, shortLead: st?.shortLead ?? 0 };
+  }
   await db.update(researchSessions).set({
     status: totals.errors.length && !totals.created ? "failed" : "completed",
     report: `Automated search via ${provider.label}: ${totals.created} new result(s) saved, ${totals.skipped} duplicate(s) skipped.${totals.errors.length ? `\n\nIssues (${totals.errors.length}):\n${totals.errors.join("\n")}` : ""}`,
     updatedAt: new Date(),
   }).where(eq(researchSessions.id, sessionId));
+  return totals;
 }
 
 /** All-in-one (used by scheduled workflows and tests). */
@@ -189,7 +217,8 @@ export async function runDiscovery(params: DiscoveryParams) {
       const r = await runDiscoveryQuery(session.id, q);
       totals.created += r.created; totals.skipped += r.skipped; totals.errors.push(...r.errors);
     }
-    await finishDiscoverySession(session.id, totals);
+    const fin = await finishDiscoverySession(session.id, totals);
+    Object.assign(totals, fin);
   }
   return { session, provider: provider?.id ?? null, ...totals };
 }
@@ -214,6 +243,7 @@ export async function saveDiscoveryAsProject(discoveryId: string, values: { name
     const before = (await db.select({ v: projectVentures.ventureId }).from(projectVentures).where(eq(projectVentures.projectId, existing.id))).map((r) => r.v);
     let added = 0;
     for (const v of values.ventureIds) if (!before.includes(v)) { await db.insert(projectVentures).values({ projectId: existing.id, ventureId: v }).onConflictDoNothing(); added++; }
+    await applyBrief(existing.id, d.brief);
     const [p] = await db.select().from(projects).where(eq(projects.id, existing.id));
     if (added && p.isLive) { const { goLive } = await import("./live"); await goLive(p.id); } // open deals for the new venture(s)
     return { ...p, mergedInto: true, addedVentures: added };
@@ -245,7 +275,18 @@ export async function saveDiscoveryAsProject(discoveryId: string, values: { name
   await db.update(discoveries).set({ status: "saved", projectId: p.id, updatedAt: new Date() }).where(eq(discoveries.id, d.id));
   await emitEvent("project.created", "project", p.id, { fromDiscovery: d.id });
   await emitEvent("discovery.saved", "discovery", d.id, { projectId: p.id });
+  await applyBrief(p.id, d.brief);
   return p;
+}
+
+/** Carry an AI sales brief's facts into the project — fills only what's empty, never overwrites. */
+async function applyBrief(projectId: string, brief: (typeof discoveries.$inferSelect)["brief"]) {
+  if (!brief) return;
+  const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
+  if (!p) return;
+  const { applyFacts } = await import("./live");
+  await applyFacts(p, { developer: brief.developer ?? null, main_contractor: brief.mainContractor ?? null, others: brief.others ?? [],
+    development_stage: brief.stage ?? null, expected_completion: brief.opening ?? null });
 }
 
 export async function linkDiscoveryToProject(discoveryId: string, projectId: string) {

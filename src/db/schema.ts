@@ -267,6 +267,8 @@ export const researchSessions = pgTable("research_sessions", {
   status: text("status").notNull().default("open"),
   report: text("report"),
   checklist: jsonb("checklist").$type<{ q: string; answer?: string; basis?: string }[]>(),
+  /** Raw search results staged during an AI-picked discovery run (cleared when the run finishes). */
+  candidates: jsonb("candidates").$type<{ keep: number; items: { title: string; url: string; snippet?: string | null; publishedAt?: string | null; sourceName?: string | null; query: string }[] }>(),
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
   agentRunId: uuid("agent_run_id"),
@@ -274,6 +276,13 @@ export const researchSessions = pgTable("research_sessions", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+export type DiscoveryBrief = {
+  projectName: string; headline?: string; summary?: string | null; why?: string | null; value?: string | null;
+  stage?: string | null; constructionPct?: number | null; opening?: string | null; openingIso?: string | null; shortLeadReason?: string | null;
+  developer?: string | null; mainContractor?: string | null; others?: { name: string; role: string }[];
+  entryPoints?: { venture: string; how: string }[]; sources?: { url: string; title?: string | null }[];
+};
 
 export const discoveries = pgTable("discoveries", {
   id: id(),
@@ -298,6 +307,12 @@ export const discoveries = pgTable("discoveries", {
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   suggestedVentureIds: jsonb("suggested_venture_ids").$type<string[]>(),
   routingNotes: text("routing_notes"),
+  /** Short lead time: construction past 50% or opening within ~3 months of discovery. */
+  shortLead: boolean("short_lead").notNull().default(false),
+  /** 0–100 relevance from the AI pick (null when not AI-picked). */
+  score: integer("score"),
+  /** AI sales brief: what, why, value, stage, dates, companies, entry points per venture, extra sources. */
+  brief: jsonb("brief").$type<DiscoveryBrief>(),
   agentRunId: uuid("agent_run_id"),
   isDemo: boolean("is_demo").notNull().default(false),
   isSimulated: boolean("is_simulated").notNull().default(false),

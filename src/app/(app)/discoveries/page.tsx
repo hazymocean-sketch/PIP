@@ -61,12 +61,18 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
         {d.status !== "saved" ? <input type="checkbox" name="id" value={d.id} form="bulk" aria-label={`Select ${d.title}`} /> : <span style={{ width: 16, flex: "none" }} title="Saved — kept" />}
         <Link href={`/discoveries/${d.id}${qs}`}>
         <div className="grow">
-          <div className="ttl">{d.title} <Demo on={d.is_demo} /></div>
+          <div className="ttl">{d.short_lead ? <span className="sl-badge" title={d.brief?.shortLeadReason ?? "Short lead time"}><i />Short lead</span> : null}{d.title} <Demo on={d.is_demo} /></div>
+          {d.brief ? <div className="disc-facts">
+            {d.brief.stage ? <span>{C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage)}{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</span> : null}
+            {d.brief.opening ? <span>Opening {d.brief.opening}</span> : null}
+            {d.brief.value ? <span>{d.brief.value}</span> : null}
+            {d.brief.developer ? <span>{d.brief.developer}</span> : null}
+          </div> : null}
           <div className="meta">{C.label(C.DISCOVERY_KIND, d.kind)} · {d.source_name ?? "No source"} · {fmtDate(d.published_at) ?? "date unknown"}{d.location ? ` · ${d.location}` : ""}{d.sector ? ` · ${d.sector}` : ""}</div>
           {d.suggested ? <div className="small" style={{ marginTop: 3 }}>Suggested for: {d.suggested}</div> : null}
           {d.possible_dup && d.status !== "saved" ? <div className="small" style={{ marginTop: 3, color: "var(--amber)" }}>Possible duplicate of: {d.possible_dup}</div> : null}
         </div>
-        <div className="stack" style={{ gap: 6, alignItems: "flex-end" }}><StatusBadge value={d.status} opts={C.DISCOVERY_STATUS} /><InfoBadge value={d.info_status} />{d.ai_generated ? <Badge tone="sim">AI-generated</Badge> : null}</div>
-      </Link></div>))}</div></> : <Empty title="Nothing to review">Run a discovery search or add one manually.</Empty>}</Card>
+        <div className="stack" style={{ gap: 6, alignItems: "flex-end" }}>{typeof d.score === "number" ? <span className="score-chip" title="How good a lead this is for your ventures (AI, 0–100)">{d.score}</span> : null}<StatusBadge value={d.status} opts={C.DISCOVERY_STATUS} /><InfoBadge value={d.info_status} />{d.ai_generated ? <Badge tone="sim">AI-generated</Badge> : null}</div>
+      </Link></div>))}</div></> : <Empty title="Nothing to review">Run a discovery search — or wait for the scheduled ones.</Empty>}</Card>
   </>);
 }

@@ -1,3 +1,4 @@
+export const maxDuration = 120; // the AI reads and picks results here
 import { NextResponse, type NextRequest } from "next/server";
 import { currentUser } from "@/server/auth";
 import { finishDiscoverySession } from "@/server/research";
@@ -9,6 +10,6 @@ export async function POST(req: NextRequest) {
   if (!sessionId) return NextResponse.json({ error: "Bad request" }, { status: 400 });
   const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
   const errors = Array.isArray(b.errors) ? b.errors.filter((e: unknown) => typeof e === "string").slice(0, 50).map((e: string) => e.slice(0, 300)) : [];
-  await finishDiscoverySession(sessionId, { created: n(b.created), skipped: n(b.skipped), errors });
-  return NextResponse.json({ ok: true });
+  const r = await finishDiscoverySession(sessionId, { created: n(b.created), skipped: n(b.skipped), errors });
+  return NextResponse.json({ ok: true, ...r });
 }

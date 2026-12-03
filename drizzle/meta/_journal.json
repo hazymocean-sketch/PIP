@@ -36,6 +36,13 @@
       "when": 1795559957011,
       "tag": "0004_meetings",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796308315201,
+      "tag": "0005_ai_pick",
+      "breakpoints": true
     }
   ]
 }

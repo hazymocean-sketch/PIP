@@ -154,13 +154,34 @@ async function linkCompany(projectId: string, name: string, role: string) {
   return r.length;
 }
 
+/** Free-text role ("Interior designer", "hotel operator", "PMC") → one of PIP's company roles. */
+export function roleFrom(text: string) {
+  const t = text.toLowerCase().replace(/[^a-z ]/g, " ");
+  if (ROLE_VALUES.has(t.trim().replace(/\s+/g, "_"))) return t.trim().replace(/\s+/g, "_");
+  if (/interior|\bid\b/.test(t)) return "interior_designer";
+  if (/fit ?out/.test(t)) return "fitout_contractor";
+  if (/operator|brand|hotel group/.test(t)) return "operator";
+  if (/architect/.test(t)) return "architect";
+  if (/project manag|\bpmc?\b/.test(t)) return "project_manager";
+  if (/procure|purchas/.test(t)) return "procurement";
+  if (/main contractor|general contractor|contractor/.test(t)) return "main_contractor";
+  if (/consult|engineer|mep|cost|qs|quantity/.test(t)) return "consultant";
+  if (/owner|client/.test(t)) return "owner";
+  if (/develop/.test(t)) return "developer";
+  return "other";
+}
+
 /** Fill only empty facts; never overwrite what you entered. */
 export async function applyFacts(p: typeof S.projects.$inferSelect, f: Facts) {
   let n = 0;
   const roles = new Set((await db.select({ role: S.projectCompanies.role }).from(S.projectCompanies).where(eq(S.projectCompanies.projectId, p.id))).map((r) => r.role));
   if (isReal(f.developer) && !roles.has("developer") && !roles.has("owner")) n += await linkCompany(p.id, f.developer, "developer");
   if (isReal(f.main_contractor) && !roles.has("main_contractor")) n += await linkCompany(p.id, f.main_contractor, "main_contractor");
-  for (const o of (f.others ?? []).slice(0, 6)) if (o && isReal(o.name) && ROLE_VALUES.has(o.role) && !["developer", "owner", "main_contractor"].includes(o.role)) n += await linkCompany(p.id, o.name, o.role);
+  for (const o of (f.others ?? []).slice(0, 6)) {
+    if (!o || !isReal(o.name) || typeof o.role !== "string") continue;
+    const role = ROLE_VALUES.has(o.role) ? o.role : roleFrom(o.role);
+    if (!["developer", "owner", "main_contractor"].includes(role)) n += await linkCompany(p.id, o.name, role);
+  }
   const set: Partial<typeof S.projects.$inferInsert> = {};
   if (p.developmentStage === "unknown" && f.development_stage && DEV.has(f.development_stage) && f.development_stage !== "unknown") { set.developmentStage = f.development_stage; n++; }
   if (p.procurementStage === "unknown" && f.procurement_stage && PROC.has(f.procurement_stage) && f.procurement_stage !== "unknown") { set.procurementStage = f.procurement_stage; n++; }

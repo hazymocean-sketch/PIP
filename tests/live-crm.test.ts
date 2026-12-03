@@ -60,13 +60,13 @@ describe("Go live, research and CRM", () => {
     const { p } = await projectWith("Research AI Hotel", 0);
     await db.update(S.projects).set({ expectedCompletion: "Opening 2029 (my note)" }).where(eq(S.projects.id, p.id));
     const r = await deepResearch(p.id);
-    expect(r.filled).toBe(4); // developer, main contractor, architect, stage
+    expect(r.filled).toBe(5); // developer, main contractor, architect, "wizard" kept as other, stage
     const [row] = await db.select().from(S.projects).where(eq(S.projects.id, p.id));
     expect(row.developmentStage).toBe("under_construction");
     expect(row.procurementStage).toBe("unknown");
     expect(row.expectedCompletion).toBe("Opening 2029 (my note)");
     const roles = (await db.select().from(S.projectCompanies).where(eq(S.projectCompanies.projectId, p.id))).map((x) => x.role).sort();
-    expect(roles).toEqual(["architect", "developer", "main_contractor"]);
+    expect(roles).toEqual(["architect", "developer", "main_contractor", "other"]);
     h.ai = null;
   });
 

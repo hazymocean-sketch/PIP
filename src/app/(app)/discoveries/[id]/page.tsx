@@ -12,7 +12,7 @@ import { Icon } from "@/components/icons";
 import { findDuplicateDiscoveries, findDuplicateProjects } from "@/server/research";
 import { refOptions } from "@/server/entities";
 import { AgentButton, SourcesPanel } from "@/components/panels";
-import { Card, Demo, Empty, Flash, InfoBadge, PageHead, StatusBadge, Val, fmtDate, Sim } from "@/components/ui";
+import { Badge, Card, Demo, Empty, Flash, InfoBadge, PageHead, StatusBadge, Val, fmtDate, Sim } from "@/components/ui";
 import { Submit } from "@/components/client";
 
 export default async function DiscoveryPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -48,6 +48,24 @@ export default async function DiscoveryPage({ params, searchParams }: { params: 
     <KeyNav prev={prevUrl} next={nextUrl} />
     <Flash sp={sp} />
     <div className="split"><div className="stack">
+      {d.brief ? <Card title="Sales brief" sub="Written by the AI from the article(s). Facts are as reported — check the source before acting." actions={d.shortLead ? <span className="sl-badge big"><i />Short lead time</span> : null}>
+        <div className="brief">
+          {d.shortLead && d.brief.shortLeadReason ? <div className="brief-sl">{d.brief.shortLeadReason}</div> : null}
+          <div className="brief-what">{d.brief.summary ?? d.summary}</div>
+          {d.brief.why ? <div className="brief-why"><b>Why it's worth it:</b> {d.brief.why}</div> : null}
+          <dl className="brief-grid">
+            <div><dt>Value</dt><dd className={d.brief.value ? "" : "unk"}>{d.brief.value ?? "Not stated"}</dd></div>
+            <div><dt>Stage</dt><dd className={d.brief.stage ? "" : "unk"}>{d.brief.stage ? C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage) : "Not stated"}{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</dd></div>
+            <div><dt>Opening / handover</dt><dd className={d.brief.opening ? "" : "unk"}>{d.brief.opening ?? "Not stated"}</dd></div>
+            <div><dt>Score</dt><dd>{typeof d.score === "number" ? `${d.score} / 100` : "—"}</dd></div>
+            <div><dt>Client / developer</dt><dd className={d.brief.developer ? "" : "unk"}>{d.brief.developer ?? "Not stated"}</dd></div>
+            <div><dt>Main contractor</dt><dd className={d.brief.mainContractor ? "" : "unk"}>{d.brief.mainContractor ?? "Not stated"}</dd></div>
+            <div className="wide"><dt>Consultants &amp; others</dt><dd className={d.brief.others?.length ? "" : "unk"}>{d.brief.others?.length ? d.brief.others.map((o, i) => <span key={i}>{i ? " · " : ""}{o.name} <span className="faint">({o.role})</span></span>) : "Not stated"}</dd></div>
+          </dl>
+          {d.brief.entryPoints?.length ? <div className="brief-entry"><div className="lbl">Entry point by venture</div>{d.brief.entryPoints.map((e, i) => <div key={i} className="ep"><Badge tone="outline">{e.venture}</Badge><span>{e.how}</span></div>)}</div> : null}
+          {d.brief.sources?.length ? <div className="brief-src"><div className="lbl">Also reported by</div>{d.brief.sources.map((s, i) => <a key={i} className="link small" href={s.url} target="_blank" rel="noopener noreferrer">{s.title || s.url}</a>)}</div> : null}
+        </div>
+      </Card> : null}
       <Card title="What was found"><dl className="kv">
         <dt>Type</dt><dd>{C.label(C.DISCOVERY_KIND, d.kind)}</dd>
         <dt>Source</dt><dd>{d.url ? <a className="link" href={d.url} target="_blank" rel="noopener noreferrer">{d.sourceName ?? d.url}</a> : <Val v={d.sourceName} unknown="No source URL — needs verification" />}</dd>
