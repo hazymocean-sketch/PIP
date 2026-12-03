@@ -82,7 +82,9 @@ export async function pickDiscoveries(sessionId: string) {
   const ventureText = ventures.map((v) => `- ${v.name}: ${(v.services ?? v.description ?? "").toString().slice(0, 240)}`).join("\n");
 
   const all: (AiItem & { src: (typeof fresh)[number] })[] = [];
-  for (let start = 0; start < fresh.length; start += 16) {
+  // All batches are read in parallel so a run stays well inside the time limit
+  const starts = Array.from({ length: Math.ceil(fresh.length / 16) }, (_, k) => k * 16);
+  await Promise.all(starts.map(async (start) => {
     const batch = fresh.slice(start, start + 16);
     try {
       const reply = await ai.complete(
@@ -99,7 +101,7 @@ export async function pickDiscoveries(sessionId: string) {
         { maxTokens: 6000 });
       for (const it of parseItems(reply)) { const src = fresh[it.i]; if (src && typeof it.i === "number") all.push({ ...it, src }); }
     } catch (e) { stats.aiError = String((e as Error).message).slice(0, 160); }
-  }
+  }));
 
   // Filter, merge articles about the same project, and skip projects we already have
   const byName = new Map<string, (typeof all)[number] & { extra: { url: string; title?: string | null }[]; sl: { yes: boolean; reason: string | null } }>();

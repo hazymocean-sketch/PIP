@@ -62,6 +62,7 @@ class AnthropicAI implements AIProvider {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": this.key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({ model: this.model, max_tokens: opts.maxTokens ?? 1500, system, messages: [{ role: "user", content: prompt }] }),
+      signal: AbortSignal.timeout(90_000), // never let one call hold up a scheduled run
     });
     if (!res.ok) throw new Error(`Anthropic error ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const data = (await res.json()) as { content?: { type: string; text?: string }[] };
