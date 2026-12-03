@@ -82,6 +82,12 @@ const SCHEDULED_TEMPLATES = FRIDAY_SECTORS.map(([slug, label, at]) => ({
   steps: [{ type: "run_discovery" as const, config: { location: "UAE", template: slug, keep: 5 } },
           { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }],
 }));
+SCHEDULED_TEMPLATES.push({
+  name: "Daily morning news — 3 must-reads",
+  description: "Every morning at 06:30 (Dubai): reads fresh UAE news and keeps just 3 items worth reading — urgent project news, an exhibition worth attending this week, or a sales launch.",
+  triggerType: "schedule", schedule: { every: "day" as const, at: "06:30" } as any, mode: "automate", enabled: true,
+  steps: [{ type: "run_news" as any, config: {} } as any],
+});
 /** Older schedules replaced by the Friday plan (switched off, not deleted). */
 const RETIRED_SCHEDULES = ["Daily discovery — hotels & resorts (UAE)", "Weekly discovery — Ras Al Khaimah & Abu Dhabi"];
 

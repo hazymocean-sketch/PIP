@@ -335,10 +335,15 @@ export const newsItems = pgTable("news_items", {
   developerId: uuid("developer_id").references(() => companies.id, { onDelete: "set null" }),
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   relevance: integer("relevance").notNull().default(3),
+  /** Set when the AI chose this as one of the day's 3 morning reads (Dubai date). */
+  pickDate: date("pick_date"),
+  why: text("why"),
+  ventureNames: jsonb("venture_names").$type<string[]>(),
+  eventDate: text("event_date"),
   isDemo: boolean("is_demo").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [uniqueIndex("news_url_uq").on(t.normalizedUrl)]);
+}, (t) => [uniqueIndex("news_url_uq").on(t.normalizedUrl), index("news_pick_idx").on(t.pickDate)]);
 
 /** Evidence: every important claim traces back to a source row. */
 export const sources = pgTable("sources", {
@@ -506,7 +511,7 @@ export const approvals = pgTable("approvals", {
 /* ───────────────────────── Workflows ───────────────────────── */
 
 export type WorkflowStep = {
-  type: "condition" | "create_task" | "notify" | "escalate" | "request_approval" | "run_agent" | "update_field" | "schedule_follow_up" | "run_discovery";
+  type: "condition" | "create_task" | "notify" | "escalate" | "request_approval" | "run_agent" | "update_field" | "schedule_follow_up" | "run_discovery" | "run_news";
   label?: string;
   config: Record<string, unknown>;
 };

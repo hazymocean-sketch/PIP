@@ -323,6 +323,14 @@ export async function reopenDealAction(id: string, fd: FormData) {
   redirect(withFlash(crmBack(fd), "ok", "Deal re-opened"));
 }
 
+export async function pickMorningNewsAction() {
+  await requireAdmin();
+  const { runMorningNews } = await import("./news-brief");
+  const r = await runMorningNews();
+  revalidatePath("/news"); revalidatePath("/");
+  redirect(withFlash("/news", r.picked ? "ok" : "error", r.picked ? `${r.picked} morning read${r.picked === 1 ? "" : "s"} picked` : `Nothing picked: ${r.skipped ?? "no strong items today"}`));
+}
+
 /* ───────────── Research Center ───────────── */
 
 export async function createResearchSession(fd: FormData) {
@@ -419,7 +427,7 @@ function parseSteps(raw: string | null): S.WorkflowStep[] {
   if (!raw) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new form.ValidationError("Steps must be valid JSON"); }
-  const allowed = ["condition", "create_task", "notify", "escalate", "request_approval", "run_agent", "update_field", "schedule_follow_up", "run_discovery"];
+  const allowed = ["condition", "create_task", "notify", "escalate", "request_approval", "run_agent", "update_field", "schedule_follow_up", "run_discovery", "run_news"];
   if (!Array.isArray(parsed)) throw new form.ValidationError("Steps must be a JSON array");
   for (const s of parsed) {
     if (!s || typeof s !== "object" || !allowed.includes((s as any).type)) throw new form.ValidationError(`Invalid step type: ${(s as any)?.type}`);

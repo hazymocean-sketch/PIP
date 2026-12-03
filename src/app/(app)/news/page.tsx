@@ -1,3 +1,4 @@
+import { MorningReads } from "@/components/morning-reads";
 import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -5,6 +6,7 @@ import * as C from "@/lib/constants";
 import { Badge, Card, Demo, Empty, Flash, PageHead, fmtDate } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
+export const maxDuration = 120; // "Pick today's reads now" waits for the AI
 export const metadata = { title: "News & Updates" };
 export default async function News({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
@@ -23,9 +25,10 @@ export default async function News({ searchParams }: { searchParams: Promise<Rec
   const sectors = (await db.execute(sql`select id, name from sectors where parent_id is null order by sort_order`)).rows as any[];
   const devs = (await db.execute(sql`select id, name from companies where category in ('developer','owner') order by name`)).rows as any[];
   return (<>
-    <PageHead title="News & Updates" sub="Monitored announcements. Duplicates are blocked by normalised URL. Automated monitoring activates when a search provider is connected."
+    <PageHead title="News & Updates" sub="Every morning the AI picks 3 must-reads; everything else you save or add lives below. Duplicates are blocked by URL."
       actions={<Link className="btn primary" href="/news/new"><Icon name="plus" />Add news item</Link>} />
     <Flash sp={sp} />
+    <div style={{ marginBottom: 14 }}><MorningReads /></div>
     <form className="filters">
       <input type="search" name="q" placeholder="Search headlines" defaultValue={sp.q ?? ""} />
       <select name="category" defaultValue={sp.category ?? ""}><option value="">All categories</option>{C.NEWS_CATEGORY.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>

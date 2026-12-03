@@ -183,6 +183,12 @@ async function runStep(run: Run, wf: Workflow, step: WorkflowStep, cfg: Record<s
       if (r.created) await notify(`${r.created} new discoveries (${loc})`, "Review them in Discover.", "info", "/discoveries");
       return "next";
     }
+    case "run_news": {
+      const { runMorningNews } = await import("@/server/news-brief");
+      const r = await runMorningNews({ force: cfg.force === true });
+      await log(run, r.picked ? `Morning news: ${r.picked} read(s) picked from ${r.results ?? 0} results.` : `Morning news: nothing picked (${r.skipped ?? "no strong items today"}).`, r.picked ? "success" : "info", i, step.type);
+      return "next";
+    }
     case "run_agent": {
       const { startAgentRun } = await import("@/server/agents/runner");
       const r = await startAgentRun({

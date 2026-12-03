@@ -43,6 +43,13 @@
       "when": 1796308315201,
       "tag": "0005_ai_pick",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796309598677,
+      "tag": "0006_news_picks",
+      "breakpoints": true
     }
   ]
 }

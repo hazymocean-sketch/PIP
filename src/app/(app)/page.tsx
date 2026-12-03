@@ -1,3 +1,4 @@
+import { MorningReads } from "@/components/morning-reads";
 import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -148,6 +149,8 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
           PIP starts empty on purpose — nothing here is decorative.
         </Empty></Card>
       ) : null}
+
+      <div style={{ marginTop: 14 }}><MorningReads compact /></div>
 
       <div className="grid g2" style={{ marginTop: 14 }}>
         <Card title="Upcoming" sub="Tasks and opportunity follow-ups due within 14 days" tight actions={<Link className="btn ghost sm" href="/tasks">Agenda <Icon name="arrow" /></Link>}>

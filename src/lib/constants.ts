@@ -71,6 +71,7 @@ export const NEWS_CATEGORY = o([
   ["development", "Development announcement"], ["hotel_resort", "Hotel / resort announcement"], ["construction", "Construction news"],
   ["developer", "Developer news"], ["award", "Project award"], ["tender", "Tender announcement"], ["appointment", "Procurement / appointment"],
   ["delay_cancellation", "Delay / cancellation"], ["refurbishment", "Refurbishment / expansion"],
+  ["exhibition", "Exhibition / event"], ["sales_launch", "Sales launch"],
 ]);
 
 export const DISCOVERY_STATUS = o([
