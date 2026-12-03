@@ -1,5 +1,5 @@
 /** Idempotent base configuration seed: ventures, pipelines, sectors, scoring, agents, workflow templates. No business data. */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, pipelineStages, scoringFactors, sectors, ventures, workflows } from "@/db/schema";
 import { AGENT_DEFINITIONS } from "./agents/definitions";
@@ -62,31 +62,28 @@ export const SCORING_SEED = [
   ["commercial_fit", "Commercial fit", 3, "Margin, payment risk, brand value."],
 ] as const;
 
-const SCHEDULED_TEMPLATES = [
-  { name: "Daily discovery — hotels & resorts (UAE)", description: "Every morning: runs the 8 hotels & resorts searches across the UAE, saves new finds for review (duplicates skipped), then suggests ventures for them.",
-    triggerType: "schedule", schedule: { every: "day" as const, at: "06:30" }, mode: "automate", enabled: true,
-    steps: [{ type: "run_discovery" as const, config: { location: "UAE", template: "hotels" } },
-            { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }] },
-  { name: "Weekly discovery — Ras Al Khaimah & Abu Dhabi", description: "Every Monday morning: deeper hotels & resorts searches for two priority emirates.",
-    triggerType: "schedule", schedule: { every: "week" as const, weekday: 1, at: "06:30" }, mode: "automate", enabled: true,
-    steps: [{ type: "run_discovery" as const, config: { location: "Ras Al Khaimah", template: "hotels" } },
-            { type: "run_discovery" as const, config: { location: "Abu Dhabi", template: "hotels" } },
-            { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }] },
-  // One sector per weekday so Discover fills steadily (hotels stay daily). Each run = up to 6 searches across the UAE.
-  ...([
-    ["residential", "Residential (villas, apartments, branded residences)", 2],
-    ["office-commercial", "Office & commercial", 3],
-    ["fnb-retail-leisure", "F&B, retail & leisure", 4],
-    ["education-institutional", "Education & institutional", 5],
-    ["healthcare", "Healthcare", 6],
-    ["government-cultural", "Government, cultural & religious (mosques, museums)", 0],
-  ] as const).map(([slug, label, weekday]) => ({
-    name: `Weekly discovery — ${label}`, description: `Every ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday]} morning: runs the ${label.toLowerCase()} searches across the UAE and saves new finds for review (duplicates skipped).`,
-    triggerType: "schedule", schedule: { every: "week" as const, weekday, at: "06:30" }, mode: "automate", enabled: true,
-    steps: [{ type: "run_discovery" as const, config: { location: "UAE", template: slug } },
-            { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }],
-  })),
-];
+/**
+ * Weekly discovery: every sector runs early Friday morning (Dubai), one per hour so each run stays within the
+ * time limit; review over the weekend. Each run = 9 searches + AI pick of the best 5 (short-lead first).
+ */
+const FRIDAY_SECTORS = [
+  ["hotels-resorts", "Hotels & resorts", "00:30"],
+  ["residential", "Residential (villas, apartments, branded residences)", "01:30"],
+  ["office-commercial", "Office & commercial", "02:30"],
+  ["fnb-retail-leisure", "F&B, retail & leisure", "03:30"],
+  ["education-institutional", "Education & institutional", "04:30"],
+  ["healthcare", "Healthcare", "05:30"],
+  ["government-cultural", "Government, cultural & religious (mosques, museums)", "06:30"],
+] as const;
+const SCHEDULED_TEMPLATES = FRIDAY_SECTORS.map(([slug, label, at]) => ({
+  name: `Weekly discovery — ${label}`,
+  description: `Every Friday at ${at} (Dubai): searches ${label.toLowerCase()} projects across the UAE and keeps the best 5 for your weekend review — 2–3 short-lead projects first.`,
+  triggerType: "schedule", schedule: { every: "week" as const, weekday: 5, at }, mode: "automate", enabled: true,
+  steps: [{ type: "run_discovery" as const, config: { location: "UAE", template: slug, keep: 5 } },
+          { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }],
+}));
+/** Older schedules replaced by the Friday plan (switched off, not deleted). */
+const RETIRED_SCHEDULES = ["Daily discovery — hotels & resorts (UAE)", "Weekly discovery — Ras Al Khaimah & Abu Dhabi"];
 
 const LEGACY_RESEARCH_INSTRUCTIONS = "For a project: assess gaps, open a structured research session, run targeted searches, propose a Lusha decision-maker search for the stakeholder companies (needs approval — uses credits), and create research tasks for each unresolved question.";
 
@@ -121,13 +118,16 @@ export async function seedBase() {
   if (research?.tools.includes("find_decision_makers")) {
     await db.update(agents).set({ tools: research.tools.filter((t) => t !== "find_decision_makers"), ...(research.instructions === LEGACY_RESEARCH_INSTRUCTIONS ? { instructions: AGENT_DEFINITIONS.find((a) => a.key === "research")!.instructions } : {}) }).where(eq(agents.id, research.id));
   }
+  const { nextScheduledRun } = await import("./workflows/engine");
   for (const t of SCHEDULED_TEMPLATES) {
-    const [exists] = await db.select({ id: workflows.id }).from(workflows).where(eq(workflows.name, t.name));
-    if (!exists) {
-      const { nextScheduledRun } = await import("./workflows/engine");
-      await db.insert(workflows).values({ ...t, nextRunAt: nextScheduledRun(t.schedule) });
+    const [exists] = await db.select().from(workflows).where(eq(workflows.name, t.name));
+    if (!exists) await db.insert(workflows).values({ ...t, nextRunAt: nextScheduledRun(t.schedule) });
+    else if (JSON.stringify(exists.schedule) !== JSON.stringify(t.schedule) || JSON.stringify(exists.steps) !== JSON.stringify(t.steps)) {
+      // Move existing sector schedules onto the Friday plan
+      await db.update(workflows).set({ schedule: t.schedule, steps: t.steps, description: t.description, nextRunAt: nextScheduledRun(t.schedule), updatedAt: new Date() }).where(eq(workflows.id, exists.id));
     }
   }
+  for (const name of RETIRED_SCHEDULES) await db.update(workflows).set({ enabled: false, updatedAt: new Date() }).where(and(eq(workflows.name, name), eq(workflows.enabled, true)));
   const existingWf = await db.select().from(workflows);
   if (existingWf.length <= SCHEDULED_TEMPLATES.length && !existingWf.some((w) => w.name.startsWith("New project"))) {
     await db.insert(workflows).values([

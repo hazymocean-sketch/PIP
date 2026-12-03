@@ -119,3 +119,33 @@ describe("Open deal = live project", () => {
     expect((await db.select().from(S.projects).where(eq(S.projects.id, p.id)))[0].isLive).toBe(true);
   });
 });
+
+describe("Friday discovery plan", () => {
+  it("all 7 sectors (hotels included) run weekly on Friday, an hour apart; old daily/RAK schedules switched off", async () => {
+    const { seedBase } = await import("@/server/seed");
+    await db.insert(S.workflows).values({ name: "Daily discovery — hotels & resorts (UAE)", triggerType: "schedule", schedule: { every: "day", at: "06:30" }, enabled: true, steps: [] }).onConflictDoNothing();
+    await seedBase();
+    const wfs = (await db.select().from(S.workflows)).filter((w) => w.name.startsWith("Weekly discovery —") && w.enabled && !w.name.includes("Ras Al Khaimah"));
+    expect(wfs.length).toBe(7);
+    expect(wfs.every((w) => (w.schedule as any).every === "week" && (w.schedule as any).weekday === 5)).toBe(true);
+    expect(new Set(wfs.map((w) => (w.schedule as any).at)).size).toBe(7);
+    expect(wfs.some((w) => w.name.includes("Hotels"))).toBe(true);
+    const daily = (await db.select().from(S.workflows)).filter((w) => w.name === "Daily discovery — hotels & resorts (UAE)");
+    expect(daily.every((w) => !w.enabled)).toBe(true);
+  });
+  it("a tick runs at most 2 discovery workflows; the rest wait for the next tick", async () => {
+    const { tick } = await import("@/server/workflows/engine");
+    await db.update(S.workflows).set({ enabled: false });
+    const past = new Date(Date.now() - 3600e3);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const [w] = await db.insert(S.workflows).values({ name: `Tick limit ${i} ${Date.now()}`, triggerType: "schedule", schedule: { every: "week", weekday: 5, at: "01:00" }, enabled: true, nextRunAt: past,
+        steps: [{ type: "run_discovery", config: { location: "UAE", template: "custom", query: "tick limit test" } }] }).returning();
+      ids.push(w.id);
+    }
+    const r = await tick();
+    expect(r.scheduled).toBe(2);
+    const still = (await db.select().from(S.workflows)).filter((w) => ids.includes(w.id) && w.nextRunAt && w.nextRunAt <= new Date());
+    expect(still.length).toBe(1);
+  });
+});

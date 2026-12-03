@@ -280,8 +280,14 @@ export async function tick(now = new Date()) {
   // 2. Events
   result.events = await processEvents(200);
   // 3. Scheduled workflows
-  const due = await db.select().from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule"), or(isNull(workflows.nextRunAt), lte(workflows.nextRunAt, now))));
+  const due = (await db.select().from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule"), or(isNull(workflows.nextRunAt), lte(workflows.nextRunAt, now)))))
+    .sort((a, b) => (a.nextRunAt?.getTime() ?? 0) - (b.nextRunAt?.getTime() ?? 0));
+  // Discovery runs are heavy (9 searches + AI): at most 2 per tick; the rest stay due for the next tick
+  let discoveryRuns = 0;
   for (const wf of due) {
+    const heavy = (wf.steps ?? []).some((s) => s.type === "run_discovery");
+    if (heavy && wf.nextRunAt !== null && discoveryRuns >= 2) continue;
+    if (heavy && wf.nextRunAt !== null) discoveryRuns++;
     await db.update(workflows).set({ nextRunAt: nextScheduledRun(wf.schedule, now) }).where(eq(workflows.id, wf.id));
     if (wf.nextRunAt === null) continue; // first tick only sets the schedule
     await startWorkflowRun(wf.id, { source: "schedule" });
