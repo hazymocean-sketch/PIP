@@ -18,6 +18,7 @@ import { requireAdmin, SESSION_COOKIE } from "./auth";
 import { authCore } from "./auth-core";
 import { ENTITIES, createRecord, deleteRecord, parseFields, updateRecord, type EntityKey } from "./entities";
 import { emitEvent, safeDelete } from "./core";
+import { syncCalendar } from "./gcal";
 import { CHECKLISTS, linkDiscoveryToProject, runDiscovery, saveDiscoveryAsProject } from "./research";
 import { decideApproval, routeCommand, startAgentRun } from "./agents/runner";
 import { executeRun, nextScheduledRun, startWorkflowRun, tick } from "./workflows/engine";
@@ -186,6 +187,15 @@ export async function completeTask(id: string, back: string) {
   await db.update(S.tasks).set({ status: "done", completedAt: new Date(), updatedAt: new Date() }).where(eq(S.tasks.id, id));
   revalidatePath("/tasks");
   redirect(withFlash(back, "ok", "Task completed"));
+}
+
+export async function syncCalendarAction() {
+  await requireAdmin();
+  const r = await syncCalendar();
+  revalidatePath("/tasks");
+  if (!r) redirect(withFlash("/tasks", "error", "Calendar sync is not set up: add GCAL_ICS_URL in Vercel"));
+  if (r.error) redirect(withFlash("/tasks", "error", `Calendar sync failed: ${r.error}`));
+  redirect(withFlash("/tasks", "ok", r.created ? `${r.created} new task${r.created === 1 ? "" : "s"} from Google Calendar` : "Calendar synced: nothing new"));
 }
 
 /* ───────────── Discoveries ───────────── */

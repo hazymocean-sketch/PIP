@@ -122,3 +122,7 @@ Covered:
 - Security headers block framing, MIME sniffing and search indexing.
 
 See `docs/DEPLOYMENT.md` to go live and `docs/STATUS.md` for what works and what's next.
+
+## Google Calendar → Tasks
+
+Set `GCAL_ICS_URL` in Vercel to the calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar). PIP then creates a task for each new single event from 7 days ago to 60 days ahead. It is insert-only: existing tasks are never changed or deleted, and each event is imported once (`tasks.external_id`). The sync runs in the daily cron tick, when the Tasks page opens (at most every 10 minutes), and from the **Sync calendar** button. Recurring series are skipped. The feed URL is never logged or shown.

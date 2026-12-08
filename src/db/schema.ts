@@ -417,6 +417,8 @@ export const tasks = pgTable("tasks", {
   opportunityId: uuid("opportunity_id").references(() => opportunities.id, { onDelete: "set null" }),
   createdByAgentId: uuid("created_by_agent_id"),
   workflowRunId: uuid("workflow_run_id"),
+  /** Source key for imported tasks (e.g. "gcal:<event uid>"); prevents duplicate imports. */
+  externalId: text("external_id").unique(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   isDemo: boolean("is_demo").notNull().default(false),
   createdAt: createdAt(),

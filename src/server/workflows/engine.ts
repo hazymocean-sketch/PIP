@@ -9,6 +9,7 @@
  * Mode: in "assist" mode, update_field becomes an approval request instead of a write.
  */
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { syncCalendar } from "@/server/gcal";
 import { db } from "@/db";
 import {
   approvals, discoveries, events, newsItems, opportunities, projects, tasks, workflowRunLogs, workflowRuns, workflows,
@@ -275,7 +276,10 @@ export async function processEvents(limit = 50) {
 
 /** Called by /api/cron/tick (Vercel Cron) or the "Run tick now" button. */
 export async function tick(now = new Date()) {
-  const result = { events: 0, scheduled: 0, retried: 0, overdueEvents: 0 };
+  const result = { events: 0, scheduled: 0, retried: 0, overdueEvents: 0, calendarTasks: 0 };
+  // 0. Google Calendar → tasks (insert-only; no-op when GCAL_ICS_URL is unset)
+  const cal = await syncCalendar().catch(() => null);
+  result.calendarTasks = cal?.created ?? 0;
   // 1. Emit task.overdue once per task
   const overdue = await db.execute(sql`select t.id, t.title from tasks t where t.due_date < current_date and t.status in ('open','in_progress')
     and not exists (select 1 from events e where e.type = 'task.overdue' and e.entity_id = t.id)`);

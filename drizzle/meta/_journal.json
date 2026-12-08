@@ -50,6 +50,13 @@
       "when": 1796309598677,
       "tag": "0006_news_picks",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796760000000,
+      "tag": "0007_task_external_id",
+      "breakpoints": true
     }
   ]
 }

@@ -2,13 +2,15 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as C from "@/lib/constants";
-import { completeTask } from "@/server/actions";
+import { completeTask, syncCalendarAction } from "@/server/actions";
+import { isConfigured, syncCalendar } from "@/server/gcal";
 import { Badge, Card, Demo, Empty, Flash, PageHead, SectionTabs, StatusBadge, Tabs, fmtDate } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
 export const metadata = { title: "Tasks & Follow-ups" };
 export default async function Tasks({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
+  const cal = isConfigured() ? await syncCalendar({ throttle: true }) : null;
   const view = sp.view ?? "open";
   const where = view === "overdue" ? sql`t.due_date < current_date and t.status in ('open','in_progress')`
     : view === "week" ? sql`t.due_date <= current_date + 7 and t.status in ('open','in_progress','waiting')`
@@ -21,7 +23,8 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<Re
     count(*) filter (where status in ('open','in_progress','waiting'))::int as open from tasks`)).rows[0] as any;
   const today = new Date().toISOString().slice(0, 10);
   return (<>
-    <PageHead title="Agenda" sub="Your tasks and follow-ups, plus the log of meetings, calls and site visits. Tasks created by agents or workflows are tagged." actions={<Link className="btn primary" href="/tasks/new"><Icon name="plus" />New task</Link>} />
+    <PageHead title="Agenda" sub="Your tasks and follow-ups, plus the log of meetings, calls and site visits. Tasks created by agents or workflows are tagged." actions={<>{cal ? <form action={syncCalendarAction} style={{ display: "inline" }}><button className="btn">Sync calendar</button></form> : null} <Link className="btn primary" href="/tasks/new"><Icon name="plus" />New task</Link></>} />
+    {cal ? <p className="small faint" style={{ margin: "0 0 8px" }}>{cal.error ? <span style={{ color: "var(--red)" }}>Calendar sync failed: {cal.error}</span> : <>Google Calendar last synced {new Date(cal.at).toLocaleString("en-GB", { timeZone: "Asia/Dubai", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{cal.created ? `, ${cal.created} new` : ""}</>}</p> : null}
     <SectionTabs section="agenda" active="Tasks & follow-ups" />
     <Flash sp={sp} />
     <Tabs active={{ open: "Open", overdue: "Overdue", week: "Due in 7 days", done: "Done", all: "All" }[view] ?? "Open"} items={[
