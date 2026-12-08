@@ -14,6 +14,7 @@ import { refOptions } from "@/server/entities";
 import { ActivitiesPanel, AgentButton, SourcesPanel, TasksPanel } from "@/components/panels";
 import { DecisionMakers } from "@/components/decision-makers";
 import { linkedinCompanySearch, linkedinPeopleSearch } from "@/server/lusha";
+import { projectShortLead } from "@/lib/short-lead";
 import { Badge, Card, DeleteForm, Demo, Empty, Flash, Hint, PageHead, Score, StatusBadge, Val, fmtDate, fmtMoney, Sim } from "@/components/ui";
 import { Submit } from "@/components/client";
 import { Icon } from "@/components/icons";
@@ -38,6 +39,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     refOptions("companies"),
     refOptions("contacts"),
   ]);
+  const slDisc = (await db.execute(sql`select d.brief->>'shortLeadReason' as reason from discoveries d where d.project_id = ${id} and d.short_lead order by d.created_at desc limit 1`)).rows[0] as { reason: string | null } | undefined;
+  const sl = projectShortLead({ fromDiscovery: !!slDisc, discoveryReason: slDisc?.reason, expectedCompletion: p.expectedCompletion });
   const linked = linkedR.rows as any[], people = peopleR.rows as any[], opps = oppsR.rows as any[], runs = runsR.rows as any[];
   const score = computeScore(factors, p.scoreBreakdown ?? {});
   const back = `/projects/${id}`;
@@ -46,7 +49,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
   return (
     <>
-      <PageHead title={<>{p.name} <Demo on={p.isDemo} /></>} crumbs={[{ href: "/projects", label: "Projects" }]}
+      <PageHead title={<>{sl.yes ? <span className="sl-badge big" title={sl.reason ?? "Short lead time"} style={{ marginRight: 10, verticalAlign: 6 }}><i />Short lead</span> : null}{p.name} <Demo on={p.isDemo} /></>} crumbs={[{ href: "/projects", label: "Projects" }]}
         sub={<span className="row"><StatusBadge value={p.status} opts={C.PROJECT_STATUS} /><StatusBadge value={p.verificationStatus} opts={C.VERIFICATION} /><Score value={p.opportunityScore} /><span className="muted small">Updated {fmtDate(p.updatedAt, true)}</span></span>}
         actions={<>
           <LiveButton projectId={id} live={p.isLive} researching={p.liveResearchStatus === "running" && !!p.liveResearchAt && Date.now() - new Date(p.liveResearchAt).getTime() < 180000} name={p.name} />

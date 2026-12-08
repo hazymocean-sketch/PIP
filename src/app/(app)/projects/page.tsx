@@ -6,6 +6,7 @@ import { Card, Demo, Empty, Flash, PageHead, Badge, fmtDate } from "@/components
 import { Icon } from "@/components/icons";
 import { LiveButton, ResearchAgain } from "@/components/live-button";
 import { QuerySelect } from "@/components/discovery-client";
+import { projectShortLead } from "@/lib/short-lead";
 
 export const metadata = { title: "Projects" };
 
@@ -16,7 +17,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
   const q = sp.q?.trim() ?? "";
   const live = sp.live === "1" ? "1" : sp.live === "0" ? "0" : "";
   const keep: Record<string, string> = {};
-  for (const k of ["q", "live", "venture", "sector"]) if (sp[k]) keep[k] = sp[k];
+  for (const k of ["q", "live", "venture", "sector", "sl"]) if (sp[k]) keep[k] = sp[k];
   const href = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams(keep);
     for (const [k, v] of Object.entries(patch)) { if (v) p.set(k, v); else p.delete(k); }
@@ -35,14 +36,20 @@ export default async function Projects({ searchParams }: { searchParams: Promise
         p.live_research_status, p.live_research_note, p.live_research_at, s.name as sector, ss.name as sub_sector,
         (select coalesce(json_agg(v.name order by v.sort_order), '[]') from project_ventures pv join ventures v on v.id = pv.venture_id where pv.project_id = p.id) as ventures,
         (select coalesce(json_agg(json_build_object('n', c.name, 'r', pc.role) order by pc.created_at), '[]') from project_companies pc join companies c on c.id = pc.company_id where pc.project_id = p.id) as companies,
-        (select min(d.created_at) from discoveries d where d.project_id = p.id) as discovered_at
+        (select min(d.created_at) from discoveries d where d.project_id = p.id) as discovered_at,
+        exists (select 1 from discoveries d where d.project_id = p.id and d.short_lead) as disc_sl,
+        (select d.brief->>'shortLeadReason' from discoveries d where d.project_id = p.id and d.short_lead order by d.created_at desc limit 1) as disc_sl_reason
       from projects p left join sectors s on s.id = p.sector_id left join sectors ss on ss.id = p.sub_sector_id
       where ${base} and ${liveCond} order by p.is_live desc, p.updated_at desc limit 300`),
     db.execute(sql`select id, name from sectors where parent_id is null order by sort_order`),
     db.execute(sql`select id, name from ventures where active order by sort_order`),
     db.execute(sql`select count(*)::int as all, count(*) filter (where p.is_live)::int as live from projects p where ${base}`),
   ]);
-  const rows = rowsR.rows as any[];
+  const all = (rowsR.rows as any[]).map((p) => ({ ...p, sl: projectShortLead({ fromDiscovery: p.disc_sl, discoveryReason: p.disc_sl_reason, expectedCompletion: p.expected_completion }) }));
+  const slCount = all.filter((p) => p.sl.yes).length;
+  // Live first, then short lead time, then most recently updated (the SQL order)
+  const rows = (sp.sl === "1" ? all.filter((p) => p.sl.yes) : all).map((p, i) => ({ p, i }))
+    .sort((a, b) => (Number(b.p.is_live) - Number(a.p.is_live)) || (Number(b.p.sl.yes) - Number(a.p.sl.yes)) || a.i - b.i).map((x) => x.p);
   const sectors = sectorsR.rows as { id: string; name: string }[];
   const ventures = venturesR.rows as { id: string; name: string }[];
   const counts = countsR.rows[0] as { all: number; live: number };
@@ -59,6 +66,9 @@ export default async function Projects({ searchParams }: { searchParams: Promise
           <a className={live === "" ? "on" : ""} href={href({ live: null })}>All<span className="n">{counts.all}</span></a>
           <a className={live === "1" ? "on" : ""} href={href({ live: "1" })}>Live<span className="n">{counts.live}</span></a>
           <a className={live === "0" ? "on" : ""} href={href({ live: "0" })}>Not live<span className="n">{counts.all - counts.live}</span></a>
+        </nav>
+        <nav className="seg" aria-label="Short lead filter">
+          <a className={sp.sl === "1" ? "on sl-on" : ""} href={href({ sl: sp.sl === "1" ? null : "1" })}><span className="sl-dot" />Short lead<span className="n">{slCount}</span></a>
         </nav>
         <nav className="seg" aria-label="Venture filter">
           <a className={!sp.venture ? "on" : ""} href={href({ venture: null })}>All ventures</a>
@@ -77,10 +87,10 @@ export default async function Projects({ searchParams }: { searchParams: Promise
           const researching = p.live_research_status === "running" && p.live_research_at && Date.now() - new Date(p.live_research_at).getTime() < 3 * 60_000;
           const st = stage(p);
           return (
-            <div key={p.id} className="pl-row">
+            <div key={p.id} className={`pl-row${p.sl.yes ? " sl" : ""}`}>
               <div><LiveButton projectId={p.id} live={p.is_live} researching={!!researching} name={p.name} /></div>
               <div>
-                <Link className="pl-title" href={`/projects/${p.id}`}>{p.name}</Link> <Demo on={p.is_demo} />
+                {p.sl.yes ? <span className="sl-badge" title={p.sl.reason ?? "Short lead time"}><i />Short lead</span> : null}<Link className="pl-title" href={`/projects/${p.id}`}>{p.name}</Link> <Demo on={p.is_demo} />
                 <div className="pl-meta">
                   <span>{p.city ?? "Location unknown"}</span>·<span>{p.sub_sector ?? p.sector ?? "Sector unknown"}</span>
                   <span className="pl-from">{p.discovered_at ? `Discover · ${fmtDate(p.discovered_at)}` : "Added manually"}</span>
@@ -91,7 +101,7 @@ export default async function Projects({ searchParams }: { searchParams: Promise
                     <div><dt>Main contractor</dt><dd className={mc.length ? "" : "unk"}>{mc.join(", ") || "Not found yet"}</dd></div>
                     <div><dt>Consultants &amp; others</dt><dd className={others.length ? "" : "unk"}>{others.length ? others.map((c, i) => <span key={i}>{i ? " · " : ""}{c.n} <span className="role">({roleLabel(c.r)})</span></span>) : "Not found yet"}</dd></div>
                     <div><dt>Project stage</dt><dd className={st ? "" : "unk"}>{st || "Not found yet"}</dd></div>
-                    <div><dt>Expected completion</dt><dd className={p.expected_completion ? "" : "unk"}>{p.expected_completion || "Not found yet"}</dd></div>
+                    <div><dt>Expected completion</dt><dd className={p.sl.yes ? "sl-txt" : p.expected_completion ? "" : "unk"}>{p.expected_completion || (p.sl.yes ? p.sl.reason : "Not found yet")}</dd></div>
                   </>}
                 </dl>
                 {!researching && p.is_live ? <div className="pl-note"><span>{p.live_research_status === "running" ? "Research was interrupted." : p.live_research_note ?? "Not researched yet."}</span><ResearchAgain projectId={p.id} /></div> : null}
