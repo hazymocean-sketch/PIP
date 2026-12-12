@@ -19,3 +19,20 @@ export function columnsFor(deal: Deal, stages: Stage[]): { cols: Col[]; current:
   return { cols, current: Math.max(0, cols.findIndex((c) => c.key === deal.commercial_status)) };
 }
 
+
+/** A task shown under a pipeline phase. */
+export type PTask = { id: string; title: string; status: string; due_date: string | null; completed_at: string | null; pipeline_stage: string | null; opportunity_id: string | null };
+
+const norm = (x: string) => x.toLowerCase().replace(/[^a-z]/g, "");
+/** Which column each task sits in: its pipeline stage by name; tasks without a stage sit in the deal's current column. */
+export function tasksByColumn(cols: Col[], current: number, tasks: PTask[]) {
+  const out: PTask[][] = cols.map(() => []);
+  for (const t of tasks) {
+    let i = t.pipeline_stage ? cols.findIndex((c) => norm(c.label) === norm(t.pipeline_stage!)) : -1;
+    if (i < 0) i = Math.max(0, current);
+    out[i].push(t);
+  }
+  // open first (by due date), then done
+  for (const l of out) l.sort((a, b) => (Number(a.status === "done") - Number(b.status === "done")) || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
+  return out;
+}

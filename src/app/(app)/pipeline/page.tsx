@@ -2,7 +2,7 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { Empty, Flash, PageHead } from "@/components/ui";
-import { DealPipeline, type Deal, type Stage } from "@/components/deal-pipeline";
+import { DealPipeline, type Deal, type PTask, type Stage } from "@/components/deal-pipeline";
 import { isUuid } from "@/lib/normalize";
 
 export const metadata = { title: "Pipeline" };
@@ -29,6 +29,10 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
   const deals = dealsR.rows as Deal[];
   const stages = stagesR.rows as Stage[];
   const ventures = venturesR.rows as { id: string; name: string }[];
+  const ids = deals.map((d) => d.id);
+  const taskRows = ids.length ? (await db.execute(sql`select id, title, status, due_date, completed_at, pipeline_stage, opportunity_id from tasks
+      where opportunity_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) and status <> 'cancelled' order by due_date nulls last, created_at`)).rows as PTask[] : [];
+  const tasksOf = (id: string) => taskRows.filter((t) => t.opportunity_id === id);
   const proj = projR.rows[0] as { id: string; name: string; city: string | null; is_live: boolean } | undefined;
 
   // Group by project (all-deals view) so a project's ventures sit together
@@ -37,7 +41,7 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
 
   return (<>
     <PageHead title={proj ? proj.name : "Pipeline"} crumbs={proj ? [{ href: "/pipeline", label: "Pipeline" }] : undefined}
-      sub={proj ? "Every deal on this project, stage by stage until won or lost. Click a column to move the deal there." : "Every live deal, stage by stage until won or lost. Click a column to move a deal; Lost asks for a reason."}
+      sub={proj ? "Every deal on this project, stage by stage until won or lost, with its tasks under each phase. Click a stage to move the deal there; tick a task when it's done." : "Every live deal, stage by stage until won or lost. Click a column to move a deal; Lost asks for a reason."}
       actions={<div className="row">{proj ? <Link className="btn" href={`/projects/${proj.id}`}>Open project</Link> : null}<Link className="btn" href="/opportunities">CRM list</Link></div>} />
     <Flash sp={sp} />
     <div className="pl-filters">
@@ -51,7 +55,7 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
       {[...groups.values()].map((list) => (
         <section key={list[0].id} className="card deal-group">
           {!proj && list[0].project_id ? <div className="deal-group-h"><Link href={`/pipeline?project=${list[0].project_id}`} className="pl-title">{list[0].project}</Link><span className="muted small">{list.length} deal{list.length === 1 ? "" : "s"}</span></div> : null}
-          {list.map((d) => <DealPipeline key={d.id} deal={d} stages={stages} back={back} showProject={false} />)}
+          {list.map((d) => <DealPipeline key={d.id} deal={d} stages={stages} back={back} showProject={false} tasks={tasksOf(d.id)} showTasks={!!proj} />)}
         </section>))}
     </div> : <div className="card"><Empty title={proj ? "No deals on this project yet" : "No live deals"} action={<Link className="btn primary" href="/projects">Go to Projects</Link>}>Press <b>Go live</b> on a project to open its deals.</Empty></div>}
   </>);

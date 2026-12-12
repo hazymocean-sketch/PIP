@@ -77,14 +77,11 @@ export const OPPORTUNITY_FIELDS: FieldDef[] = [
 
 export const TASK_FIELDS: FieldDef[] = [
   { name: "title", label: "Task", type: "text", required: true, wide: true },
-  { name: "priority", label: "Priority", type: "select", options: C.PRIORITY },
-  { name: "status", label: "Status", type: "select", options: C.TASK_STATUS },
-  { name: "dueDate", label: "Due date", type: "date" },
   { name: "projectId", label: "Project", type: "ref", ref: "projects" },
-  { name: "opportunityId", label: "Opportunity", type: "ref", ref: "opportunities" },
-  { name: "companyId", label: "Company", type: "ref", ref: "companies" },
-  { name: "contactId", label: "Contact", type: "ref", ref: "contacts" },
-  { name: "description", label: "Description", type: "textarea", wide: true },
+  { name: "opportunityId", label: "Deal (venture)", type: "ref", ref: "opportunities", help: "Leave empty if the project has one deal — it's linked automatically." },
+  { name: "pipelineStage", label: "Pipeline stage", type: "select", options: C.TASK_STAGE, wide: true, help: "Leave on Auto to use the stage the deal is at now. The task shows under this phase in the CRM." },
+  { name: "priority", label: "Priority", type: "select", options: C.PRIORITY },
+  { name: "dueDate", label: "Due date", type: "date" },
   { name: "notes", label: "Notes", type: "textarea", wide: true },
 ];
 

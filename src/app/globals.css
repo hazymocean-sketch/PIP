@@ -746,3 +746,26 @@ a.ven-link:hover { border-color: var(--accent); color: var(--accent); }
 .sl-txt { color: #FF6A55 !important; }
 .sl-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #FF3B30; box-shadow: 0 0 6px 1px rgba(255,59,48,.7); margin-right: 7px; vertical-align: 1px; }
 .seg a.sl-on { color: #FF6A55; border-color: rgba(255,70,60,.45); background: rgba(255,59,48,.10); }
+
+/* Tasks under each pipeline phase */
+.stg-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stg-col > .stg, .stg-col > .stg-form > .stg, .stg-col > details { width: 100%; }
+.stg-col > .stg-form { display: block; } .stg-col > .stg-form > .stg { display: flex; }
+.stg-tasks { display: flex; flex-direction: column; gap: 6px; }
+.stg-task { display: flex; gap: 8px; align-items: flex-start; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+.stg-col.cur .stg-task:not(.done) { border-color: var(--accent-line); background: rgba(61,107,255,.08); }
+.stg-task form { display: contents; }
+.stg-tick { all: unset; box-sizing: border-box; flex: none; width: 14px; height: 14px; margin-top: 1px; border-radius: 4px; border: 1.5px solid var(--warn); cursor: pointer; position: relative; }
+.stg-tick:hover { border-color: var(--good); background: var(--good-bg); }
+.stg-task.done { opacity: .5; background: none; }
+.stg-task.done .stg-tick { border-color: var(--good); background: var(--good); }
+.stg-task.done .stg-tick::after { content: "✓"; position: absolute; inset: -3px 0 0 1.5px; font-size: 10px; font-weight: 900; color: #0B0B0A; }
+.stg-task-b { min-width: 0; color: var(--text); text-decoration: none; font-size: 12px; line-height: 1.35; }
+.stg-task-b:hover .x { color: var(--accent); }
+.stg-task.done .x { text-decoration: line-through; }
+.stg-task-b .d { display: block; font-size: 10.5px; color: var(--muted); margin-top: 3px; } .stg-task-b .d.late { color: var(--bad); }
+.stg-empty { font-size: 11px; color: var(--faint); text-align: center; padding: 6px 0; }
+.stg-add { display: block; padding: 7px; border-radius: 9px; border: 1px dashed var(--line-2); text-align: center; font: 700 9.5px var(--f-body); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+.stg-add:hover { color: var(--text); border-color: var(--text-2); }
+.stg-col.cur .stg-add { border-color: var(--accent-line); color: var(--accent); }
+.stg-count { font-size: 10.5px; color: var(--muted); padding: 0 4px; }

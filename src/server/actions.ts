@@ -198,6 +198,13 @@ export async function syncCalendarAction() {
   redirect(withFlash("/tasks", "ok", r.created ? `${r.created} new task${r.created === 1 ? "" : "s"} from Google Calendar` : "Calendar synced: nothing new"));
 }
 
+export async function reopenTask(id: string, back: string) {
+  await requireAdmin();
+  await db.update(S.tasks).set({ status: "open", completedAt: null, updatedAt: new Date() }).where(eq(S.tasks.id, id));
+  revalidatePath("/tasks");
+  redirect(withFlash(back, "ok", "Task reopened"));
+}
+
 /* ───────────── Discoveries ───────────── */
 
 export async function runDiscoveryAction(fd: FormData) {

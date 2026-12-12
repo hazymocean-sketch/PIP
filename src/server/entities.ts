@@ -57,6 +57,26 @@ export function parseFields(fd: FormData, fields: FieldDef[]) {
   return out;
 }
 
+/** Task ↔ CRM: fill the project from the deal, the deal from the project (if it has one open deal), and the pipeline stage from where the deal is now. */
+export async function linkTask(v: Record<string, any>, keepStage?: string | null) {
+  if (v.opportunityId && !v.projectId) {
+    const r = (await db.execute(sql`select project_id from opportunities where id = ${v.opportunityId}`)).rows[0] as { project_id: string | null } | undefined;
+    if (r?.project_id) v.projectId = r.project_id;
+  }
+  if (v.projectId && !v.opportunityId) {
+    const open = (await db.execute(sql`select id from opportunities where project_id = ${v.projectId} and commercial_status not in ('won','lost') limit 2`)).rows as { id: string }[];
+    if (open.length === 1) v.opportunityId = open[0].id;
+  }
+  if (!v.pipelineStage) {
+    if (keepStage) v.pipelineStage = keepStage;
+    else if (v.opportunityId) {
+      const r = (await db.execute(sql`select o.commercial_status, st.name from opportunities o left join pipeline_stages st on st.id = o.stage_id where o.id = ${v.opportunityId}`)).rows[0] as { commercial_status: string; name: string | null } | undefined;
+      v.pipelineStage = r?.commercial_status === "won" ? "Won" : r?.name ?? null;
+    }
+  }
+  if (!v.pipelineStage) v.pipelineStage = null;
+}
+
 function derived(key: EntityKey, v: Record<string, any>) {
   const extra: Record<string, unknown> = {};
   if (key === "projects" || key === "companies") extra.normalizedName = normalizeName(v.name);
@@ -65,7 +85,7 @@ function derived(key: EntityKey, v: Record<string, any>) {
     extra.normalizedUrl = normalizeUrl(v.url);
   }
   if (key === "sources") extra.normalizedUrl = normalizeUrl(v.url);
-  if (key === "tasks") extra.completedAt = v.status === "done" ? new Date() : null;
+  if (key === "tasks" && "status" in v) extra.completedAt = v.status === "done" ? new Date() : null;
   if (key === "news" && v.relevance === null) v.relevance = 3;
   for (const k of Object.keys(v)) if (v[k] === null && ["status", "developmentStage", "procurementStage", "valueBasis", "verificationStatus", "category", "relationshipStatus", "qualificationStatus", "commercialStatus", "priority", "infoStatus", "kind"].includes(k)) delete v[k];
   return extra;
@@ -74,6 +94,7 @@ function derived(key: EntityKey, v: Record<string, any>) {
 export async function createRecord(key: EntityKey, values: Record<string, any>, extra: Record<string, unknown> = {}) {
   const e = ENTITIES[key];
   const data = { ...values };
+  if (key === "tasks") await linkTask(data);
   const d = derived(key, data);
   if (key === "news") {
     const dup = await db.select({ id: S.newsItems.id }).from(S.newsItems).where(eq(S.newsItems.normalizedUrl, d.normalizedUrl as string));
@@ -94,6 +115,7 @@ export async function updateRecord(key: EntityKey, id: string, values: Record<st
   const [before] = await db.select().from(e.table).where(eq(e.table.id, id));
   if (!before) throw new form.ValidationError(`${e.label} not found`);
   const data = { ...values };
+  if (key === "tasks") await linkTask(data, (before as any).pipelineStage);
   const d = derived(key, data);
   if (key === "tasks" && (before as any).status === "done" && data.status === "done") d.completedAt = (before as any).completedAt;
   if (key === "opportunities" && "commercialStatus" in data) {

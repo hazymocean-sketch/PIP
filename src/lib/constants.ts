@@ -60,6 +60,10 @@ export const COMMERCIAL_STATUS = o([
 
 export const PRIORITY = o([["low", "Low"], ["medium", "Medium"], ["high", "High"], ["urgent", "Urgent"]]);
 
+/** Pipeline phases a task can belong to (matches the default venture stages). "" = the deal's current stage. */
+export const TASK_STAGE = o([["", "Auto — the deal's current stage"], ["Identified", "01 · Identified"], ["Qualified", "02 · Qualified"], ["Contacted", "03 · Contacted"], ["Meeting / brief", "04 · Meeting / brief"],
+  ["Proposal / quotation", "05 · Proposal / quotation"], ["Negotiation", "06 · Negotiation"], ["Won", "✓ Won — delivery & handover"]]);
+
 export const TASK_STATUS = o([["open", "Open"], ["in_progress", "In progress"], ["waiting", "Waiting"], ["done", "Done"], ["cancelled", "Cancelled"]]);
 
 export const ACTIVITY_TYPE = o([

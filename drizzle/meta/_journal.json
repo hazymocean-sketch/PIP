@@ -57,6 +57,13 @@
       "when": 1796760000000,
       "tag": "0007_task_external_id",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797094580709,
+      "tag": "0008_task_stage",
+      "breakpoints": true
     }
   ]
 }

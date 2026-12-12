@@ -12,6 +12,12 @@ export async function GET(req: NextRequest) {
   if (secret.length < 24 || got.length !== secret.length || !timingSafeEqual(Buffer.from(got), Buffer.from(secret))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (req.nextUrl?.searchParams.get("tick") === "1") {
+    const { tick } = await import("@/server/workflows/engine");
+    const t0 = Date.now();
+    try { const r = await tick(); return NextResponse.json({ tick: "ok", ms: Date.now() - t0, ...r }); }
+    catch (e) { return NextResponse.json({ tick: "failed", ms: Date.now() - t0, error: String((e as Error)?.stack ?? e).slice(0, 1500) }, { status: 500 }); }
+  }
   const run = req.nextUrl?.searchParams.get("run");
   if (run) {
     const { workflows: wfT } = await import("@/db/schema");

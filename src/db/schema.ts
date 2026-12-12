@@ -415,6 +415,8 @@ export const tasks = pgTable("tasks", {
   companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
   contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
   opportunityId: uuid("opportunity_id").references(() => opportunities.id, { onDelete: "set null" }),
+  /** Pipeline phase this task belongs to (stage name, e.g. "Meeting / brief"); shown under that phase in the CRM. */
+  pipelineStage: text("pipeline_stage"),
   createdByAgentId: uuid("created_by_agent_id"),
   workflowRunId: uuid("workflow_run_id"),
   /** Source key for imported tasks (e.g. "gcal:<event uid>"); prevents duplicate imports. */
