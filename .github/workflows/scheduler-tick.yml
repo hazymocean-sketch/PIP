@@ -5,8 +5,8 @@
 name: scheduler-tick
 
 on:
-  schedule:
-    - cron: "5 * * * *"   # every hour, at 5 minutes past (UTC)
+  # Hourly schedule paused: it was failing with 401 (secret mismatch) and sending emails.
+  # Manual runs only until the CRON_SECRET mismatch is fixed.
   workflow_dispatch: {}    # manual run from the Actions tab
 
 concurrency:
