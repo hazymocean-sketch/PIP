@@ -649,3 +649,116 @@ export async function revealContactsAction(projectId: string, fd: FormData) {
   } catch (e) { ok = false; msg = (e as Error).message; }
   redirect(withFlash(back, ok ? "ok" : "error", msg));
 }
+
+/* ───────────── Won projects: scope of work, timeline, account log ───────────── */
+import { ITEM_ISSUES, LOG_KINDS, MILESTONE_KINDS, cleanNumber, parseQuoteRows } from "@/lib/won";
+
+const wonPath = (wonId: string) => `/won/${wonId}`;
+const wonDone = (wonId: string, tab: string, flash?: { k: "ok" | "error"; m: string }) => {
+  const base = `${wonPath(wonId)}?tab=${tab}`;
+  return flash ? withFlash(base, flash.k, flash.m) : base;
+};
+function revalidateWon(wonId: string) {
+  revalidatePath(wonPath(wonId)); revalidatePath("/pipeline"); revalidatePath("/opportunities");
+}
+
+/** Paste item rows from the quotation. Unreadable lines are reported, not dropped. */
+export async function importWonItems(wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  const text = String(fd.get("items") ?? "");
+  const { items, skipped } = parseQuoteRows(text);
+  if (!items.length) redirect(wonDone(wonId, tab, { k: "error", m: "No item rows found. Copy the rows from the quotation and paste them here." }));
+  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(sort_order), 0)::int` }).from(S.wonItems).where(eq(S.wonItems.wonProjectId, wonId));
+  await db.insert(S.wonItems).values(items.map((it, i) => ({
+    wonProjectId: wonId, sortOrder: max + i + 1, name: it.name.slice(0, 300), ref: it.ref, qty: it.qty, unit: it.unit?.slice(0, 20) ?? null, amount: it.amount,
+  })));
+  revalidateWon(wonId);
+  const note = skipped.length ? ` ${skipped.length} line${skipped.length === 1 ? "" : "s"} could not be read and were skipped.` : "";
+  redirect(wonDone(wonId, tab, { k: skipped.length ? "error" : "ok", m: `Added ${items.length} item${items.length === 1 ? "" : "s"}.${note}` }));
+}
+
+export async function addWonItem(wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  const name = form.str(fd, "name", { required: true, max: 300 });
+  if (!name) redirect(wonDone(wonId, tab, { k: "error", m: "Enter the item name" }));
+  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(sort_order), 0)::int` }).from(S.wonItems).where(eq(S.wonItems.wonProjectId, wonId));
+  await db.insert(S.wonItems).values({
+    wonProjectId: wonId, sortOrder: max + 1, name, ref: form.str(fd, "ref", { max: 80 }),
+    qty: cleanNumber(form.str(fd, "qty", { max: 20 })), unit: form.str(fd, "unit", { max: 20 }),
+    amount: cleanNumber(form.str(fd, "amount", { max: 30 })), imageUrl: form.url(fd, "imageUrl"),
+  });
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Item added" }));
+}
+
+/** Save remark and issue level on one scope line. */
+export async function saveWonItemNote(itemId: string, wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  const issue = ITEM_ISSUES.some((o) => o.value === fd.get("issue")) ? String(fd.get("issue")) : "none";
+  const remark = form.str(fd, "remark", { max: 2000 });
+  await db.update(S.wonItems).set({ remark, issue, updatedAt: new Date() }).where(and(eq(S.wonItems.id, itemId), eq(S.wonItems.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Saved" }));
+}
+
+export async function deleteWonItem(itemId: string, wonId: string, tab: string) {
+  await requireAdmin();
+  await db.delete(S.wonItems).where(and(eq(S.wonItems.id, itemId), eq(S.wonItems.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Item removed" }));
+}
+
+export async function addWonMilestone(wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  const title = form.str(fd, "title", { required: true, max: 200 });
+  if (!title) redirect(wonDone(wonId, tab, { k: "error", m: "Enter a title for the milestone" }));
+  const kind = MILESTONE_KINDS.some((o) => o.value === fd.get("kind")) ? String(fd.get("kind")) : "other";
+  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(sort_order), 0)::int` }).from(S.wonMilestones).where(eq(S.wonMilestones.wonProjectId, wonId));
+  await db.insert(S.wonMilestones).values({
+    wonProjectId: wonId, kind, title, dueDate: form.dateStr(fd, "dueDate"), amount: cleanNumber(form.str(fd, "amount", { max: 30 })), sortOrder: max + 1,
+  });
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Milestone added" }));
+}
+
+/** Set the date and amount on a timeline milestone (dates are entered by hand). */
+export async function saveWonMilestone(id: string, wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  await db.update(S.wonMilestones).set({
+    dueDate: form.dateStr(fd, "dueDate"), amount: cleanNumber(form.str(fd, "amount", { max: 30 })), notes: form.str(fd, "notes", { max: 500 }), updatedAt: new Date(),
+  }).where(and(eq(S.wonMilestones.id, id), eq(S.wonMilestones.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Saved" }));
+}
+
+export async function toggleWonMilestone(id: string, wonId: string, tab: string, done: boolean) {
+  await requireAdmin();
+  await db.update(S.wonMilestones).set({ done, doneAt: done ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(S.wonMilestones.id, id), eq(S.wonMilestones.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab));
+}
+
+export async function deleteWonMilestone(id: string, wonId: string, tab: string) {
+  await requireAdmin();
+  await db.delete(S.wonMilestones).where(and(eq(S.wonMilestones.id, id), eq(S.wonMilestones.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Milestone removed" }));
+}
+
+export async function addWonLog(wonId: string, tab: string, fd: FormData) {
+  await requireAdmin();
+  const note = form.str(fd, "note", { required: true, max: 2000 });
+  if (!note) redirect(wonDone(wonId, tab, { k: "error", m: "Write a short note" }));
+  const kind = LOG_KINDS.some((o) => o.value === fd.get("kind")) ? String(fd.get("kind")) : "update";
+  await db.insert(S.wonLog).values({ wonProjectId: wonId, kind, note, occurredOn: form.dateStr(fd, "occurredOn") });
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Logged" }));
+}
+
+export async function deleteWonLog(id: string, wonId: string, tab: string) {
+  await requireAdmin();
+  await db.delete(S.wonLog).where(and(eq(S.wonLog.id, id), eq(S.wonLog.wonProjectId, wonId)));
+  revalidateWon(wonId);
+  redirect(wonDone(wonId, tab, { k: "ok", m: "Entry removed" }));
+}

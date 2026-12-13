@@ -5,6 +5,7 @@ import * as C from "@/lib/constants";
 import { normalizeName, normalizeUrl, sourceFromUrl, toIsoDate } from "@/lib/normalize";
 import { getAIProvider, getSearchProvider, type SearchResult } from "./ai/providers";
 import { emitEvent, notify } from "./core";
+import { ensureWonProject } from "./won";
 
 /**
  * "Go live": you are now actively working this project.
@@ -200,6 +201,7 @@ export async function closeDeal(opportunityId: string, outcome: "won" | "lost", 
   const [o] = await db.update(S.opportunities).set({ ...(stage ? { stageId: stage.id } : {}), commercialStatus: outcome, lostReason: outcome === "lost" ? (reason ?? null) : null, closedAt: new Date(), updatedAt: new Date() })
     .where(eq(S.opportunities.id, opportunityId)).returning();
   if (!o) throw new Error("Deal not found");
+  if (outcome === "won") await ensureWonProject(o.id);
   await emitEvent("opportunity.status_changed", "opportunity", o.id, { field: "commercialStatus", to: outcome, reason });
   if (o.projectId) {
     const rest = await db.select({ s: S.opportunities.commercialStatus }).from(S.opportunities).where(eq(S.opportunities.projectId, o.projectId));

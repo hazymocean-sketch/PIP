@@ -1,3 +1,4 @@
+import { wonForDeals } from "@/server/won";
 import { DealPipeline, type Deal, type PTask, type Stage } from "@/components/deal-pipeline";
 import { isUuid } from "@/lib/normalize";
 import Link from "next/link";
@@ -27,6 +28,7 @@ export default async function OppPage({ params, searchParams }: { params: Promis
   ]);
   const stages = o.ventureId ? await db.select().from(S.pipelineStages).where(eq(S.pipelineStages.ventureId, o.ventureId)) : [];
   const dms = dmsR.rows as any[];
+  const wonMap = await wonForDeals([id], new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10));
   const dealTasks = (await db.execute(sql`select id, title, status, due_date, completed_at, pipeline_stage, opportunity_id from tasks where opportunity_id = ${id} and status <> 'cancelled' order by due_date nulls last, created_at`)).rows as PTask[];
   const back = `/opportunities/${id}`;
   return (<>
@@ -37,7 +39,7 @@ export default async function OppPage({ params, searchParams }: { params: Promis
     <Flash sp={sp} />
     <section className="card deal-group" style={{ marginBottom: 14 }}>
       <DealPipeline deal={{ id: o.id, title: o.title, venture_id: o.ventureId, venture: v?.name, stage_id: o.stageId, commercial_status: o.commercialStatus, lost_reason: o.lostReason,
-        estimated_value: o.estimatedValue, next_action: o.nextAction, follow_up_date: o.followUpDate, project_id: o.projectId, project: p?.name } as Deal} stages={stages as Stage[]} back={back} tasks={dealTasks} showTasks />
+        estimated_value: o.estimatedValue, next_action: o.nextAction, follow_up_date: o.followUpDate, project_id: o.projectId, project: p?.name } as Deal} stages={stages as Stage[]} back={back} tasks={dealTasks} showTasks won={wonMap.get(id)} />
     </section>
     <div className="split"><div className="stack">
       <Card title="Opportunity"><dl className="kv">

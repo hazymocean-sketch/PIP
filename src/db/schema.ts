@@ -610,3 +610,65 @@ export const auditLog = pgTable("audit_log", {
   snapshot: jsonb("snapshot"),
   createdAt: createdAt(),
 });
+
+/* ───────────────────────── Won projects (project management) ───────────────────────── */
+
+/** Created automatically when a deal is marked won. One per deal. */
+export const wonProjects = pgTable("won_projects", {
+  id: id(),
+  opportunityId: uuid("opportunity_id").notNull().unique().references(() => opportunities.id, { onDelete: "cascade" }),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  wonAt: timestamp("won_at", { withTimezone: true }).notNull().defaultNow(),
+  quoteRef: text("quote_ref"),
+  contractValue: numeric("contract_value", { precision: 16, scale: 2 }),
+  isDemo: boolean("is_demo").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Scope of work: one line per quotation item, with remarks and risk flags. */
+export const wonItems = pgTable("won_items", {
+  id: id(),
+  wonProjectId: uuid("won_project_id").notNull().references(() => wonProjects.id, { onDelete: "cascade" }),
+  sortOrder: integer("sort_order").notNull().default(0),
+  name: text("name").notNull(),
+  ref: text("ref"),
+  qty: numeric("qty", { precision: 14, scale: 2 }),
+  unit: text("unit"),
+  amount: numeric("amount", { precision: 16, scale: 2 }),
+  imageUrl: text("image_url"),
+  remark: text("remark"),
+  /** none | concern | risk */
+  issue: text("issue").notNull().default("none"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Project management timeline: payments, sourcing and installation deadlines, handover. */
+export const wonMilestones = pgTable("won_milestones", {
+  id: id(),
+  wonProjectId: uuid("won_project_id").notNull().references(() => wonProjects.id, { onDelete: "cascade" }),
+  /** payment | sourcing | shop_drawing | installation | handover | other */
+  kind: text("kind").notNull().default("other"),
+  title: text("title").notNull(),
+  dueDate: date("due_date"),
+  amount: numeric("amount", { precision: 16, scale: 2 }),
+  sortOrder: integer("sort_order").notNull().default(0),
+  done: boolean("done").notNull().default(false),
+  doneAt: timestamp("done_at", { withTimezone: true }),
+  notes: text("notes"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Account management: meetings, check-ins, updates and reminders with the client. */
+export const wonLog = pgTable("won_log", {
+  id: id(),
+  wonProjectId: uuid("won_project_id").notNull().references(() => wonProjects.id, { onDelete: "cascade" }),
+  /** meeting | check_in | update | reminder */
+  kind: text("kind").notNull().default("update"),
+  occurredOn: date("occurred_on"),
+  note: text("note").notNull(),
+  createdAt: createdAt(),
+});

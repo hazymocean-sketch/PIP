@@ -17,7 +17,8 @@ export default async function Projects({ searchParams }: { searchParams: Promise
   const q = sp.q?.trim() ?? "";
   const live = sp.live === "1" ? "1" : sp.live === "0" ? "0" : "";
   const keep: Record<string, string> = {};
-  for (const k of ["q", "live", "venture", "sector", "sl"]) if (sp[k]) keep[k] = sp[k];
+  for (const k of ["q", "live", "venture", "sector", "sl", "view"]) if (sp[k]) keep[k] = sp[k];
+  const compact = sp.view === "compact";
   const href = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams(keep);
     for (const [k, v] of Object.entries(patch)) { if (v) p.set(k, v); else p.delete(k); }
@@ -67,6 +68,10 @@ export default async function Projects({ searchParams }: { searchParams: Promise
           <a className={live === "1" ? "on" : ""} href={href({ live: "1" })}>Live<span className="n">{counts.live}</span></a>
           <a className={live === "0" ? "on" : ""} href={href({ live: "0" })}>Not live<span className="n">{counts.all - counts.live}</span></a>
         </nav>
+        <nav className="seg" aria-label="List view">
+          <a className={!compact ? "on" : ""} href={href({ view: null })}>Full</a>
+          <a className={compact ? "on" : ""} href={href({ view: "compact" })}>Compact</a>
+        </nav>
         <nav className="seg" aria-label="Short lead filter">
           <a className={sp.sl === "1" ? "on sl-on" : ""} href={href({ sl: sp.sl === "1" ? null : "1" })}><span className="sl-dot" />Short lead<span className="n">{slCount}</span></a>
         </nav>
@@ -86,6 +91,17 @@ export default async function Projects({ searchParams }: { searchParams: Promise
           const others = cos.filter((c) => !["developer", "owner", "main_contractor"].includes(c.r));
           const researching = p.live_research_status === "running" && p.live_research_at && Date.now() - new Date(p.live_research_at).getTime() < 3 * 60_000;
           const st = stage(p);
+          if (compact) return (
+            <div key={p.id} className={`pl-crow${p.sl.yes ? " sl" : ""}`}>
+              <div><LiveButton projectId={p.id} live={p.is_live} researching={!!researching} name={p.name} /></div>
+              <div className="pl-cmain">
+                {p.sl.yes ? <span className="sl-badge" title={p.sl.reason ?? "Short lead time"}><i />Short lead</span> : null}<Link className="pl-title" href={`/projects/${p.id}`}>{p.name}</Link> <Demo on={p.is_demo} />
+                <span className="pl-cmeta">{p.city ?? "Location unknown"} · {p.sub_sector ?? p.sector ?? "Sector unknown"}</span>
+              </div>
+              <span className={`pl-cexp${p.sl.yes ? " sl-txt" : p.expected_completion ? "" : " unk"}`}>{p.expected_completion || (p.sl.yes ? p.sl.reason : "Not found yet")}</span>
+              <div className="pl-ven">{(p.ventures as string[]).length ? (p.ventures as string[]).map((v) => <Badge key={v} tone="outline">{v}</Badge>) : <span className="faint small">No venture yet</span>}</div>
+            </div>
+          );
           return (
             <div key={p.id} className={`pl-row${p.sl.yes ? " sl" : ""}`}>
               <div><LiveButton projectId={p.id} live={p.is_live} researching={!!researching} name={p.name} /></div>

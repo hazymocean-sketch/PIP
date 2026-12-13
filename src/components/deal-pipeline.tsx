@@ -6,12 +6,15 @@ import { completeTask, moveDealAction, reopenTask } from "@/server/actions";
 import { LOST_REASONS } from "@/server/live";
 
 import { columnsFor, tasksByColumn, type Deal, type PTask, type Stage } from "@/lib/pipeline";
+import type { UpcomingItem } from "@/lib/won";
+
+export type WonInfo = { id: string; name: string; upcoming: UpcomingItem[] };
 export type { Deal, PTask, Stage };
 
 const money = (v?: string | null) => { if (!v) return null; const n = Number(v); return n >= 1e6 ? `AED ${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `AED ${Math.round(n / 1e3)}K` : `AED ${Math.round(n)}`; };
 
 /** One deal: its pipeline as columns from first stage to Won / Lost. Click a column to move the deal there. */
-export function DealPipeline({ deal, stages, back, showProject = false, tasks, showTasks = false }: { deal: Deal; stages: Stage[]; back: string; showProject?: boolean; tasks?: PTask[]; showTasks?: boolean }) {
+export function DealPipeline({ deal, stages, back, showProject = false, tasks, showTasks = false, won }: { deal: Deal; stages: Stage[]; back: string; showProject?: boolean; tasks?: PTask[]; showTasks?: boolean; won?: WonInfo }) {
   const { cols, current } = columnsFor(deal, stages);
   const byCol = tasksByColumn(cols, current, tasks ?? []);
   const isLost = cols[current]?.lost, isWon = cols[current]?.won;
@@ -70,7 +73,21 @@ export function DealPipeline({ deal, stages, back, showProject = false, tasks, s
           return col(<form action={moveDealAction.bind(null, deal.id, c.target)} className="stg-form"><input type="hidden" name="_back" value={back} /><button type="submit" className={cls} title={`Move to ${c.label}`}>{body}</button></form>);
         })}
       </div>
+      {won ? <WonCard won={won} /> : null}
     </div>
+  );
+}
+
+/** Won deal: the project card. Shows its next dates and opens the project page. */
+function WonCard({ won }: { won: WonInfo }) {
+  return (
+    <Link href={`/won/${won.id}`} className="won-card">
+      <div className="won-main">
+        <div className="won-h">Project · open</div>
+        <div className="won-up">{won.upcoming.length ? won.upcoming.map((u) => <span key={u.kind + u.id} className={u.late ? "late" : undefined}><b>{u.due ? fmtDate(u.due) : "No date"}</b>{u.title}</span>) : <span className="faint">Nothing open</span>}</div>
+      </div>
+      <span className="won-go">Open project →</span>
+    </Link>
   );
 }
 

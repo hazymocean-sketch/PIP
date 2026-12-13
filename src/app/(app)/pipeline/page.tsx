@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { DealPipeline, type Deal, type PTask, type Stage } from "@/components/deal-pipeline";
 import { isUuid } from "@/lib/normalize";
+import { wonForDeals } from "@/server/won";
 
 export const metadata = { title: "Pipeline" };
 
@@ -33,6 +34,7 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
   const taskRows = ids.length ? (await db.execute(sql`select id, title, status, due_date, completed_at, pipeline_stage, opportunity_id from tasks
       where opportunity_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) and status <> 'cancelled' order by due_date nulls last, created_at`)).rows as PTask[] : [];
   const tasksOf = (id: string) => taskRows.filter((t) => t.opportunity_id === id);
+  const wonMap = await wonForDeals(ids, new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10));
   const proj = projR.rows[0] as { id: string; name: string; city: string | null; is_live: boolean } | undefined;
 
   // Group by project (all-deals view) so a project's ventures sit together
@@ -55,7 +57,7 @@ export default async function Pipeline({ searchParams }: { searchParams: Promise
       {[...groups.values()].map((list) => (
         <section key={list[0].id} className="card deal-group">
           {!proj && list[0].project_id ? <div className="deal-group-h"><Link href={`/pipeline?project=${list[0].project_id}`} className="pl-title">{list[0].project}</Link><span className="muted small">{list.length} deal{list.length === 1 ? "" : "s"}</span></div> : null}
-          {list.map((d) => <DealPipeline key={d.id} deal={d} stages={stages} back={back} showProject={false} tasks={tasksOf(d.id)} showTasks={!!proj} />)}
+          {list.map((d) => <DealPipeline key={d.id} deal={d} stages={stages} back={back} showProject={false} tasks={tasksOf(d.id)} showTasks={!!proj} won={wonMap.get(d.id)} />)}
         </section>))}
     </div> : <div className="card"><Empty title={proj ? "No deals on this project yet" : "No live deals"} action={<Link className="btn primary" href="/projects">Go to Projects</Link>}>Press <b>Go live</b> on a project to open its deals.</Empty></div>}
   </>);

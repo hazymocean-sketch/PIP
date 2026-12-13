@@ -769,3 +769,24 @@ a.ven-link:hover { border-color: var(--accent); color: var(--accent); }
 .stg-add:hover { color: var(--text); border-color: var(--text-2); }
 .stg-col.cur .stg-add { border-color: var(--accent-line); color: var(--accent); }
 .stg-count { font-size: 10.5px; color: var(--muted); padding: 0 4px; }
+
+/* Won deal: project card (opens /won/[id]) */
+.won-card{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:14px;padding:14px 16px;border:1px solid var(--green, #3FA676);border-radius:14px;background:rgba(63,166,118,.06);color:inherit;text-decoration:none}
+.won-card:hover{background:rgba(63,166,118,.12)}
+.won-h{font:700 10px var(--f-body);letter-spacing:.18em;text-transform:uppercase;color:#7FD1A8}
+.won-up{display:flex;gap:18px;margin-top:8px;font-size:13px;flex-wrap:wrap}
+.won-up span b{font:600 12px var(--f-num);color:var(--text-2);margin-right:6px}
+.won-up span.late b{color:var(--red)}
+.won-go{font:700 11px var(--f-body);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);white-space:nowrap}
+
+/* Projects: compact list view (?view=compact). One line per project. */
+.pl-crow{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,220px) minmax(0,200px);gap:14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+.pl-crow:last-child{border-bottom:0}
+.pl-crow.sl{box-shadow:inset 3px 0 0 var(--red)}
+.pl-cmain{min-width:0}
+.pl-cmain .pl-title{display:inline}
+.pl-cmeta{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.pl-cexp{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-cexp.unk{opacity:.7}
+.pl-cexp.sl-txt{color:var(--red)}
+@media (max-width:720px){.pl-crow{grid-template-columns:auto minmax(0,1fr)}.pl-crow .pl-cexp,.pl-crow .pl-ven{grid-column:2}}
