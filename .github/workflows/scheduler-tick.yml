@@ -1,0 +1,31 @@
+# Hourly trigger for PIP's automation (daily news, weekly discovery, reminders).
+# Vercel's own cron is unreliable on the Hobby plan, so GitHub calls the tick endpoint instead.
+# The tick only starts work that is due, so calling it every hour is safe.
+# Requires the repository secret CRON_SECRET, set to the same value as CRON_SECRET in Vercel.
+name: scheduler-tick
+
+on:
+  schedule:
+    - cron: "5 * * * *"   # every hour, at 5 minutes past (UTC)
+  workflow_dispatch: {}    # manual run from the Actions tab
+
+concurrency:
+  group: scheduler-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call the PIP tick endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET secret is not set"; exit 1; fi
+          code=$(curl -sS -o /tmp/tick.json -w "%{http_code}" --max-time 290 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://pip-woad.vercel.app/api/cron/tick")
+          echo "HTTP $code"
+          cat /tmp/tick.json; echo
+          [ "$code" = "200" ]
