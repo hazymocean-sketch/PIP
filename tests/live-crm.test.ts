@@ -24,13 +24,13 @@ async function projectWith(name: string, ventures: number) {
 }
 
 describe("Go live, research and CRM", () => {
-  it("going live opens one deal per venture, once", async () => {
+  it("pursuing opens one deal for the project, whatever the number of ventures, once", async () => {
     const { seedBase } = await import("@/server/seed"); await seedBase();
     const { p, vs } = await projectWith("Live Test Resort", 2);
-    expect((await goLive(p.id)).created).toBe(2);
+    expect((await goLive(p.id)).created).toBe(1);
     expect((await goLive(p.id)).created).toBe(0); // idempotent
     const deals = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, p.id));
-    expect(deals.map((d) => d.ventureId).sort()).toEqual(vs.map((v) => v.id).sort());
+    expect(deals.length).toBe(1); expect(deals[0].ventureId).toBe(vs[0].id);
     expect(deals.every((d) => d.stageId)).toBe(true);
     const [row] = await db.select().from(S.projects).where(eq(S.projects.id, p.id));
     expect(row.isLive).toBe(true); expect(row.status).toBe("active_opportunity");
@@ -60,13 +60,13 @@ describe("Go live, research and CRM", () => {
     const { p } = await projectWith("Research AI Hotel", 0);
     await db.update(S.projects).set({ expectedCompletion: "Opening 2029 (my note)" }).where(eq(S.projects.id, p.id));
     const r = await deepResearch(p.id);
-    expect(r.filled).toBe(5); // developer, main contractor, architect, "wizard" kept as other, stage
+    expect(r.filled).toBe(3); // developer, main contractor, stage; the names that are not in the pages are dropped
     const [row] = await db.select().from(S.projects).where(eq(S.projects.id, p.id));
     expect(row.developmentStage).toBe("under_construction");
     expect(row.procurementStage).toBe("unknown");
     expect(row.expectedCompletion).toBe("Opening 2029 (my note)");
     const roles = (await db.select().from(S.projectCompanies).where(eq(S.projectCompanies.projectId, p.id))).map((x) => x.role).sort();
-    expect(roles).toEqual(["architect", "developer", "main_contractor", "other"]);
+    expect(roles).toEqual(["developer", "main_contractor"]);
     h.ai = null;
   });
 
@@ -94,7 +94,8 @@ describe("Go live, research and CRM", () => {
   it("won/lost closes deals, moves stage, and closes the project when all deals are done; reopen restores", async () => {
     const { p } = await projectWith("Close Test Mall", 2);
     await goLive(p.id);
-    const [a, b] = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, p.id));
+    const [a] = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, p.id));
+    const b = await createRecord("opportunities", { title: "Second deal added by hand", projectId: p.id });
     const won = await closeDeal(a.id, "won");
     expect(won.closedAt).toBeTruthy();
     const [wonStage] = await db.select().from(S.pipelineStages).where(eq(S.pipelineStages.id, won.stageId!));

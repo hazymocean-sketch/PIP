@@ -29,10 +29,10 @@ export function DealPipeline({ deal, stages, back, showProject = false, tasks, s
         <div>
           <Link className="deal-title" href={`/opportunities/${deal.id}`}>{showProject && deal.project ? deal.project : deal.title}</Link>
           <div className="deal-meta">
-            {deal.venture ? <Badge tone="outline">{deal.venture}</Badge> : <span className="faint">No venture</span>}
+            {deal.ventures || deal.venture ? <Badge tone="outline">{deal.ventures ?? deal.venture}</Badge> : <span className="faint">No venture</span>}
             {money(deal.estimated_value) ? <span className="num">{money(deal.estimated_value)}</span> : <span className="faint">No value yet</span>}
             {deal.next_action ? <span>Next: {deal.next_action}{deal.follow_up_date ? <span style={deal.follow_up_date < today && !isWon && !isLost ? { color: "var(--bad)" } : undefined}> · {fmtDate(deal.follow_up_date)}</span> : null}</span> : null}
-            {showProject && deal.project_id ? <Link className="link" href={`/pipeline?project=${deal.project_id}`}>All deals on this project</Link> : null}
+            {showProject && deal.project_id ? <Link className="link" href={`/pipeline?project=${deal.project_id}`}>Tasks by stage</Link> : null}
             {all.length ? <span>{all.length} task{all.length === 1 ? "" : "s"} · {doneN} done{lateN ? <span style={{ color: "var(--bad)" }}> · {lateN} overdue</span> : null}</span> : null}
           </div>
         </div>
@@ -83,10 +83,10 @@ function WonCard({ won }: { won: WonInfo }) {
   return (
     <Link href={`/won/${won.id}`} className="won-card">
       <div className="won-main">
-        <div className="won-h">Project · open</div>
+        <div className="won-h">Live project</div>
         <div className="won-up">{won.upcoming.length ? won.upcoming.map((u) => <span key={u.kind + u.id} className={u.late ? "late" : undefined}><b>{u.due ? fmtDate(u.due) : "No date"}</b>{u.title}</span>) : <span className="faint">Nothing open</span>}</div>
       </div>
-      <span className="won-go">Open project →</span>
+      <span className="won-go">Open Live project →</span>
     </Link>
   );
 }

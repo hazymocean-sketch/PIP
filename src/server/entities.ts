@@ -38,7 +38,9 @@ export function parseFields(fd: FormData, fields: FieldDef[]) {
       case "date": out[f.name] = form.dateStr(fd, f.name); break;
       case "datetime": {
         // Form inputs have no time zone: read them as Dubai time (UTC+4, no daylight saving).
-        const s = form.str(fd, f.name);
+        const day = form.str(fd, `${f.name}_d`), time = form.str(fd, `${f.name}_t`);
+        const s = form.str(fd, f.name) ?? (day ? `${day}T${time ?? "09:00"}` : null);
+        if (s && !/^\d{4}-/.test(s)) throw new form.ValidationError(`${f.label}: the year needs four digits`);
         if (!s) { if (f.required) throw new form.ValidationError(`${f.label} is required`); out[f.name] = f.name === "occurredAt" ? new Date() : null; break; }
         const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.length === 16 ? s + ":00" : s}+04:00`);
         if (isNaN(d.getTime())) throw new form.ValidationError(`${f.label} is invalid`);
@@ -64,8 +66,9 @@ export async function linkTask(v: Record<string, any>, keepStage?: string | null
     if (r?.project_id) v.projectId = r.project_id;
   }
   if (v.projectId && !v.opportunityId) {
-    const open = (await db.execute(sql`select id from opportunities where project_id = ${v.projectId} and commercial_status not in ('won','lost') limit 2`)).rows as { id: string }[];
-    if (open.length === 1) v.opportunityId = open[0].id;
+    // One project, one deal: the open one, or the won one once it's a Live project
+    const [deal] = (await db.execute(sql`select id from opportunities where project_id = ${v.projectId} and commercial_status <> 'lost' order by (commercial_status = 'won'), created_at limit 1`)).rows as { id: string }[];
+    if (deal) v.opportunityId = deal.id;
   }
   if (!v.pipelineStage) {
     if (keepStage) v.pipelineStage = keepStage;
@@ -75,6 +78,14 @@ export async function linkTask(v: Record<string, any>, keepStage?: string | null
     }
   }
   if (!v.pipelineStage) v.pipelineStage = null;
+}
+
+/** Meeting ↔ CRM: same linking as tasks, without a pipeline stage. */
+async function linkMeeting(v: Record<string, any>) {
+  const t: Record<string, any> = { projectId: v.projectId, opportunityId: v.opportunityId, pipelineStage: "-" };
+  await linkTask(t);
+  if (t.projectId) v.projectId = t.projectId;
+  if (t.opportunityId) v.opportunityId = t.opportunityId;
 }
 
 function derived(key: EntityKey, v: Record<string, any>) {
@@ -95,6 +106,7 @@ export async function createRecord(key: EntityKey, values: Record<string, any>, 
   const e = ENTITIES[key];
   const data = { ...values };
   if (key === "tasks") await linkTask(data);
+  if (key === "meetings") await linkMeeting(data);
   const d = derived(key, data);
   if (key === "news") {
     const dup = await db.select({ id: S.newsItems.id }).from(S.newsItems).where(eq(S.newsItems.normalizedUrl, d.normalizedUrl as string));
@@ -115,7 +127,12 @@ export async function updateRecord(key: EntityKey, id: string, values: Record<st
   const [before] = await db.select().from(e.table).where(eq(e.table.id, id));
   if (!before) throw new form.ValidationError(`${e.label} not found`);
   const data = { ...values };
-  if (key === "tasks") await linkTask(data, (before as any).pipelineStage);
+  if (key === "tasks") {
+    const moved = "projectId" in data && data.projectId !== (before as any).projectId;
+    await linkTask(data, moved ? null : (before as any).pipelineStage);
+    if (moved && !data.opportunityId) data.opportunityId = null;
+  }
+  if (key === "meetings" && "projectId" in data && data.projectId !== (before as any).projectId) { data.opportunityId = null; await linkMeeting(data); }
   const d = derived(key, data);
   if (key === "tasks" && (before as any).status === "done" && data.status === "done") d.completedAt = (before as any).completedAt;
   if (key === "opportunities" && "commercialStatus" in data) {
@@ -134,7 +151,11 @@ export async function updateRecord(key: EntityKey, id: string, values: Record<st
       }
     }
   }
-  if (key === "opportunities") { const { ensureDealProject } = await import("./live"); await ensureDealProject(id); } // keeps project + live flag in sync
+  if (key === "opportunities") { // keeps project, live flag and expected value in sync
+    const { ensureDealProject, syncValue } = await import("./live"); const pid = await ensureDealProject(id);
+    if (pid && "estimatedValue" in data) await syncValue(pid, data.estimatedValue);
+  }
+  if (key === "projects" && "estimatedValue" in data) { const { syncValue } = await import("./live"); await syncValue(id, data.estimatedValue); }
   return row;
 }
 

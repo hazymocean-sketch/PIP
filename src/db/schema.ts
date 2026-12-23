@@ -409,6 +409,9 @@ export const tasks = pgTable("tasks", {
   description: text("description"),
   priority: text("priority").notNull().default("medium"),
   dueDate: date("due_date"),
+  /** Optional time slot on the day view (dueDate stays the day). */
+  startsAt: timestamp("starts_at", { withTimezone: true }),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
   status: text("status").notNull().default("open"),
   notes: text("notes"),
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),

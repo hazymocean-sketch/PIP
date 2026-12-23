@@ -10,12 +10,15 @@
  * public HTTP APIs but have NOT been tested against live keys yet.
  */
 
-export type SearchResult = { title: string; url: string; snippet?: string; publishedAt?: string | null; sourceName?: string | null };
+export type SearchResult = { title: string; url: string; snippet?: string; publishedAt?: string | null; sourceName?: string | null; /** Page text, when asked for with `full`. */ text?: string | null };
+
+/** topic "news" = recent news (last `days`); "general" = the whole web, any date. */
+export type SearchOpts = { maxResults?: number; days?: number; topic?: "news" | "general"; full?: boolean };
 
 export interface SearchProvider {
   id: string;
   label: string;
-  search(query: string, opts?: { maxResults?: number; days?: number }): Promise<SearchResult[]>;
+  search(query: string, opts?: SearchOpts): Promise<SearchResult[]>;
 }
 
 export interface AIProvider {
@@ -29,15 +32,16 @@ export type IntegrationStatus = { key: string; label: string; category: "search"
 class TavilySearch implements SearchProvider {
   id = "tavily"; label = "Tavily Search";
   constructor(private key: string) {}
-  async search(query: string, opts: { maxResults?: number; days?: number } = {}) {
+  async search(query: string, opts: SearchOpts = {}) {
+    const topic = opts.topic ?? "news";
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.key}` },
-      body: JSON.stringify({ query, max_results: opts.maxResults ?? 10, topic: "news", days: opts.days ?? 30 }),
+      body: JSON.stringify({ query, max_results: opts.maxResults ?? 10, topic, ...(topic === "news" ? { days: opts.days ?? 30 } : {}), ...(opts.full ? { include_raw_content: "text" } : {}) }),
     });
     if (!res.ok) throw new Error(`Tavily error ${res.status}: ${(await res.text()).slice(0, 160)}`);
-    const data = (await res.json()) as { results?: { title: string; url: string; content?: string; published_date?: string }[] };
-    return (data.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.content, publishedAt: r.published_date ?? null }));
+    const data = (await res.json()) as { results?: { title: string; url: string; content?: string; raw_content?: string | null; published_date?: string }[] };
+    return (data.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.content, publishedAt: r.published_date ?? null, text: r.raw_content ?? null }));
   }
 }
 

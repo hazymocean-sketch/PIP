@@ -12,14 +12,15 @@ import * as S from "@/db/schema";
 import * as form from "@/lib/form";
 import * as C from "@/lib/constants";
 import { computeScore } from "@/lib/scoring";
-import { isUuid, slugify } from "@/lib/normalize";
+import { isUuid, normalizeName, slugify } from "@/lib/normalize";
+import { atDubai, isTime, minutes } from "@/lib/dubai";
 import { SOURCE_FIELDS } from "@/lib/fields";
 import { requireAdmin, SESSION_COOKIE } from "./auth";
 import { authCore } from "./auth-core";
 import { ENTITIES, createRecord, deleteRecord, parseFields, updateRecord, type EntityKey } from "./entities";
 import { emitEvent, safeDelete } from "./core";
 import { syncCalendar } from "./gcal";
-import { CHECKLISTS, linkDiscoveryToProject, runDiscovery, saveDiscoveryAsProject } from "./research";
+import { linkDiscoveryToProject, saveDiscoveryAsProject } from "./research";
 import { decideApproval, routeCommand, startAgentRun } from "./agents/runner";
 import { executeRun, nextScheduledRun, startWorkflowRun, tick } from "./workflows/engine";
 import { TOOLS } from "./agents/tools";
@@ -63,6 +64,83 @@ export async function deleteEntity(key: EntityKey, id: string, fd: FormData) {
   redirect(withFlash(back, "ok", `${e.label} deleted (snapshot kept in audit log)`));
 }
 
+/* ───────────── Projects: one short form, shaped by the type ───────────── */
+
+/** Set the company in a role from a typed name. Unchanged text changes nothing; empty text unlinks. */
+async function setRoleCompany(projectId: string, role: "developer" | "main_contractor", name: string | null) {
+  const cur = await db.select({ id: S.companies.id, name: S.companies.name }).from(S.projectCompanies).innerJoin(S.companies, eq(S.companies.id, S.projectCompanies.companyId))
+    .where(and(eq(S.projectCompanies.projectId, projectId), eq(S.projectCompanies.role, role))).orderBy(S.projectCompanies.createdAt);
+  if ((name ?? "") === cur.map((c) => c.name).join(", ")) return;
+  await db.delete(S.projectCompanies).where(and(eq(S.projectCompanies.projectId, projectId), eq(S.projectCompanies.role, role)));
+  if (!name) return;
+  let [c] = await db.select({ id: S.companies.id }).from(S.companies).where(eq(S.companies.normalizedName, normalizeName(name)));
+  if (!c) c = await createRecord("companies", { name, category: role, verificationStatus: "unverified" });
+  await db.insert(S.projectCompanies).values({ projectId, companyId: c.id, role }).onConflictDoNothing();
+}
+
+export async function saveProject(id: string | null, fd: FormData) {
+  await requireAdmin();
+  const row = await guarded(async () => {
+    // Fields the form hid (e.g. operator on an office) are left as they are
+    const values = parseFields(fd, ENTITIES.projects.fields.filter((f) => fd.has(f.name)));
+    if (fd.has("kind")) {
+      const [sector, sub] = String(fd.get("kind")).split(":");
+      values.sectorId = isUuid(sector) ? sector : null; values.subSectorId = sub && isUuid(sub) ? sub : null;
+    }
+    const p = id ? await updateRecord("projects", id, values) : await createRecord("projects", values);
+    if (fd.has("developer")) await setRoleCompany(p.id, "developer", form.str(fd, "developer", { max: 200 }));
+    if (fd.has("contractor")) await setRoleCompany(p.id, "main_contractor", form.str(fd, "contractor", { max: 200 }));
+    if (fd.has("_ventures")) {
+      const want = form.uuids(fd, "ventureId");
+      const have = (await db.select({ v: S.projectVentures.ventureId }).from(S.projectVentures).where(eq(S.projectVentures.projectId, p.id))).map((x) => x.v);
+      const drop = have.filter((v) => !want.includes(v));
+      if (drop.length) await db.delete(S.projectVentures).where(and(eq(S.projectVentures.projectId, p.id), inArray(S.projectVentures.ventureId, drop)));
+      for (const v of want) if (!have.includes(v)) await db.insert(S.projectVentures).values({ projectId: p.id, ventureId: v }).onConflictDoNothing();
+    }
+    const live = await import("./live");
+    await live.rehomeDeals(p.id);
+    const state = id ? null : fd.get("state");
+    if (state === "pursue" || state === "live") {
+      await live.goLive(p.id);
+      if (state === "live") { const [d] = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, p.id)); if (d) await live.closeDeal(d.id, "won"); }
+    }
+    return p;
+  }, id ? `/projects/${id}/edit` : "/projects/new");
+  for (const x of ["/projects", "/opportunities", "/pipeline", "/won"]) revalidatePath(x);
+  redirect(withFlash(`/projects/${row.id}`, "ok", "Project saved"));
+}
+
+/* ───────────── Agenda: one short form for tasks and meetings ───────────── */
+
+const agendaBack = (fd: FormData) => { const b = fd.get("_back"); return typeof b === "string" && /^\/($|\?|(agenda|tasks|projects|opportunities|pipeline|won|companies|contacts)(\/|\?|$))/.test(b) ? b : "/agenda"; };
+
+export async function saveAgendaItem(kind: "task" | "meeting", id: string | null, fd: FormData) {
+  await requireAdmin();
+  const back = agendaBack(fd);
+  const n = await guarded(async () => {
+    const day = form.dateStr(fd, "date"), from = form.str(fd, "from"), to = form.str(fd, "to");
+    for (const t of [from, to]) if (t && !isTime(t)) throw new form.ValidationError("Times must look like 14:30");
+    if (from && to && minutes(to) <= minutes(from)) throw new form.ValidationError("The end time must be after the start time");
+    if ((kind === "meeting" || from) && !day) throw new form.ValidationError("Pick a date");
+    if (kind === "meeting" && !from) throw new form.ValidationError("Pick a start time");
+    const slot = { startsAt: day && from ? atDubai(day, from) : null, endsAt: day && from && to ? atDubai(day, to) : null };
+    const base: Record<string, unknown> = { projectId: form.uuidOrNull(fd, "projectId"), notes: form.str(fd, "notes", { max: 5000 }), ...slot };
+    for (const k of ["opportunityId", "companyId", "contactId"]) if (!id && fd.has(k)) base[k] = form.uuidOrNull(fd, k);
+    if (kind === "meeting") {
+      const v = { ...base, title: form.reqStr(fd, "title", 300) };
+      if (id) await updateRecord("meetings", id, v); else await createRecord("meetings", v);
+      return 1;
+    }
+    // Several tasks at once: one per line
+    const titles = (form.str(fd, "title", { required: true, max: 5000 }) ?? "").split(/\r?\n/).map((t) => t.trim().slice(0, 300)).filter(Boolean);
+    if (id) await updateRecord("tasks", id, { ...base, title: titles.join(" "), dueDate: day });
+    else for (const title of titles) await createRecord("tasks", { ...base, title, dueDate: day, pipelineStage: form.str(fd, "stage", { max: 80 }) });
+    return titles.length;
+  }, back);
+  for (const x of ["/agenda", "/tasks", "/"]) revalidatePath(x);
+  redirect(withFlash(back, "ok", kind === "meeting" ? "Meeting saved" : n > 1 ? `${n} tasks saved` : "Task saved"));
+}
+
 /* ───────────── Project relations ───────────── */
 
 export async function setProjectVentures(projectId: string, fd: FormData) {
@@ -73,10 +151,9 @@ export async function setProjectVentures(projectId: string, fd: FormData) {
     const relevance = form.str(fd, `relevance_${v}`, { max: 2000 });
     await db.insert(S.projectVentures).values({ projectId, ventureId: v, relevance });
   }
-  const [proj] = await db.select().from(S.projects).where(eq(S.projects.id, projectId));
   await db.update(S.projects).set({ updatedAt: new Date() }).where(eq(S.projects.id, projectId));
-  let msg = "Venture relevance updated";
-  if (proj?.isLive) { const { goLive } = await import("./live"); const r = await goLive(projectId); if (r.created) msg += ` — opened ${r.created} new deal${r.created === 1 ? "" : "s"} in the CRM`; }
+  const msg = "Ventures updated";
+  const { rehomeDeals } = await import("./live"); await rehomeDeals(projectId);
   revalidatePath("/opportunities"); revalidatePath("/pipeline");
   redirect(withFlash(`/projects/${projectId}`, "ok", msg));
 }
@@ -185,7 +262,7 @@ export async function deleteSource(id: string, back: string) {
 export async function completeTask(id: string, back: string) {
   await requireAdmin();
   await db.update(S.tasks).set({ status: "done", completedAt: new Date(), updatedAt: new Date() }).where(eq(S.tasks.id, id));
-  revalidatePath("/tasks");
+  for (const x of ["/tasks", "/agenda", "/"]) revalidatePath(x);
   redirect(withFlash(back, "ok", "Task completed"));
 }
 
@@ -206,17 +283,6 @@ export async function reopenTask(id: string, back: string) {
 }
 
 /* ───────────── Discoveries ───────────── */
-
-export async function runDiscoveryAction(fd: FormData) {
-  await requireAdmin();
-  const res = await guarded(async () => runDiscovery({
-    title: form.str(fd, "title") || `Discovery — ${form.str(fd, "query") || "hotels & resorts"}`,
-    query: form.str(fd, "query", { max: 500 }), sectorId: form.uuidOrNull(fd, "sectorId"), location: form.str(fd, "location", { max: 100 }),
-    dateFrom: form.dateStr(fd, "dateFrom"), dateTo: form.dateStr(fd, "dateTo"), template: null,
-  }), "/discoveries");
-  const note = res.provider ? `${res.created} new discoveries, ${res.skipped} duplicates skipped${res.errors.length ? `, ${res.errors.length} errors` : ""}` : "Manual mode: open the search links, then add what you find";
-  redirect(withFlash(`/research/${res.session.id}`, "ok", note));
-}
 
 export async function addDiscovery(fd: FormData) {
   await requireAdmin();
@@ -276,6 +342,17 @@ export async function deleteSearchRunAction(sessionId: string, fd: FormData) {
   redirect(withFlash("/discoveries", "ok", `Deleted ${n} discover${n === 1 ? "y" : "ies"} from that search (saved ones are kept)`));
 }
 
+/** Look one find up by name to fill in developer, contractor and handover date. */
+export async function fillDiscoveryAction(id: string, fd: FormData) {
+  await requireAdmin();
+  const back = discBack(fd, `/discoveries/${id}`);
+  const [d] = await db.select().from(S.discoveries).where(eq(S.discoveries.id, id));
+  if (!d?.brief) redirect(withFlash(back, "error", "Nothing to look up"));
+  const { fillDiscovery } = await import("./curate");
+  const n = await fillDiscovery({ id, brief: d.brief, location: d.location }).catch(() => -1);
+  redirect(withFlash(back, n < 0 ? "error" : "ok", n < 0 ? "The look-up failed. Try again in a minute." : n ? `${n} detail${n === 1 ? "" : "s"} added` : "Nothing more found online yet"));
+}
+
 /** Delete one discovery from its page and move straight on to the next one. */
 export async function deleteDiscoveryAndNext(id: string, fd: FormData) {
   await requireAdmin();
@@ -322,16 +399,6 @@ export async function moveDealAction(id: string, target: string, fd: FormData) {
   redirect(withFlash(back, "ok", "Deal moved"));
 }
 
-/** Open the missing deals for a project's linked ventures (same as Go live for those ventures). */
-export async function openDealsAction(projectId: string, fd: FormData) {
-  await requireAdmin();
-  const back = crmBack(fd);
-  const { goLive } = await import("./live");
-  const r = await goLive(projectId);
-  revalidatePath("/opportunities"); revalidatePath("/pipeline"); revalidatePath("/projects");
-  redirect(withFlash(back, "ok", r.created ? `Opened ${r.created} deal${r.created === 1 ? "" : "s"}` : "Every venture already has a deal"));
-}
-
 export async function reopenDealAction(id: string, fd: FormData) {
   await requireAdmin();
   const { reopenDeal } = await import("./live");
@@ -346,44 +413,6 @@ export async function pickMorningNewsAction() {
   const r = await runMorningNews();
   revalidatePath("/news"); revalidatePath("/");
   redirect(withFlash("/news", r.picked ? "ok" : "error", r.picked ? `${r.picked} morning read${r.picked === 1 ? "" : "s"} picked` : `Nothing picked: ${r.skipped ?? "no strong items today"}`));
-}
-
-/* ───────────── Research Center ───────────── */
-
-export async function createResearchSession(fd: FormData) {
-  await requireAdmin();
-  const s = await guarded(async () => {
-    const kind = form.oneOf(fd, "kind", C.RESEARCH_KIND);
-    const projectId = form.uuidOrNull(fd, "projectId"), companyId = form.uuidOrNull(fd, "companyId");
-    let title = form.str(fd, "title", { max: 300 });
-    if (!title) {
-      const [p] = projectId ? await db.select().from(S.projects).where(eq(S.projects.id, projectId)) : [];
-      const [c] = companyId ? await db.select().from(S.companies).where(eq(S.companies.id, companyId)) : [];
-      title = `${C.label(C.RESEARCH_KIND, kind)}${p ? ` — ${p.name}` : c ? ` — ${c.name}` : ""}`;
-    }
-    const [row] = await db.insert(S.researchSessions).values({ kind, title, query: form.str(fd, "query", { max: 2000 }), projectId, companyId,
-      checklist: (CHECKLISTS[kind] ?? []).map((q) => ({ q })) }).returning();
-    return row;
-  }, "/research");
-  redirect(withFlash(`/research/${s.id}`, "ok", "Research session opened"));
-}
-
-export async function saveResearchSession(id: string, fd: FormData) {
-  await requireAdmin();
-  const [s] = await db.select().from(S.researchSessions).where(eq(S.researchSessions.id, id));
-  if (!s) redirect("/research");
-  const checklist = (s.checklist ?? []).map((item, i) => ({
-    q: item.q, answer: form.str(fd, `a_${i}`, { max: 5000 }) ?? undefined,
-    basis: (() => { const b = form.str(fd, `b_${i}`); return b && C.INFO_STATUS.some((o) => o.value === b) ? b : "unknown"; })(),
-  }));
-  const status = form.str(fd, "status") === "completed" ? "completed" : "open";
-  await db.update(S.researchSessions).set({ checklist, report: form.str(fd, "report", { max: 50000 }), status, updatedAt: new Date() }).where(eq(S.researchSessions.id, id));
-  if (status === "completed" && s.projectId) {
-    const [p] = await db.select().from(S.projects).where(eq(S.projects.id, s.projectId));
-    if (p && ["new", "under_research"].includes(p.status)) await updateRecord("projects", p.id, { status: "research_completed" });
-    await db.insert(S.activities).values({ type: "research", subject: `Research completed: ${s.title}`, projectId: s.projectId, notes: `See research session ${id}` });
-  }
-  redirect(withFlash(`/research/${id}`, "ok", status === "completed" ? "Research completed and linked to record" : "Research saved"));
 }
 
 /* ───────────── Agents & Command Centre ───────────── */
@@ -504,7 +533,7 @@ export async function deleteWorkflow(id: string, fd: FormData) {
 
 export async function tickNow() {
   await requireAdmin();
-  const r = await tick();
+  const r = await tick(new Date(), "manual");
   redirect(withFlash("/automations", "ok", `Tick: ${r.events} event runs, ${r.scheduled} scheduled, ${r.retried} retries, ${r.overdueEvents} overdue events`));
 }
 

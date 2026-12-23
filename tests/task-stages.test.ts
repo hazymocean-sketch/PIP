@@ -27,12 +27,12 @@ describe("Tasks in pipeline phases", () => {
     expect(t1.opportunityId).toBe(o.id); expect(t1.pipelineStage).toBe("Meeting / brief"); expect(t1.status).toBe("open");
 
     const fd2 = new FormData(); fd2.set("title", "Intro call done"); fd2.set("opportunityId", o.id); fd2.set("pipelineStage", "Contacted");
-    const t2 = await createRecord("tasks", parseFields(fd2, TASK_FIELDS));
+    const t2 = await createRecord("tasks", { ...parseFields(fd2, TASK_FIELDS), opportunityId: fd2.get("opportunityId"), pipelineStage: fd2.get("pipelineStage") });
     expect(t2.projectId).toBe(p.id); expect(t2.pipelineStage).toBe("Contacted");
 
     // Ticked in the Agenda → done; editing the task later keeps it done and keeps its stage
     await db.update(S.tasks).set({ status: "done", completedAt: new Date() }).where(eq(S.tasks.id, t2.id));
-    const fd3 = new FormData(); fd3.set("title", "Intro call done (edited)"); fd3.set("opportunityId", o.id); fd3.set("pipelineStage", "");
+    const fd3 = new FormData(); fd3.set("title", "Intro call done (edited)"); fd3.set("projectId", p.id);
     const t2b = await updateRecord("tasks", t2.id, parseFields(fd3, TASK_FIELDS));
     expect(t2b.status).toBe("done"); expect(t2b.completedAt).not.toBeNull(); expect(t2b.pipelineStage).toBe("Contacted");
 

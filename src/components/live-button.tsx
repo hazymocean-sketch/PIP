@@ -1,38 +1,41 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-/** The "on air" switch: Go live → Researching → Live (blinking red). Click Live to take it off air. */
-export function LiveButton({ projectId, live, researching, name }: { projectId: string; live: boolean; researching: boolean; name: string }) {
+type State = "live" | "pursue" | "stock" | "lost";
+
+/** Project label. Stock: a quiet "Pursue" button. Pursue: blue (click to put back in Stock). Live: red, opens the Live project. */
+export function StateButton({ projectId, state, researching, name, wonId }: { projectId: string; state: State; researching: boolean; name: string; wonId?: string | null }) {
   const router = useRouter();
-  const [busy, setBusy] = useState<null | "live" | "research" | "off">(researching ? "research" : null);
+  const [busy, setBusy] = useState<null | "on" | "off">(null);
   const post = (path: string, body?: object) => fetch(`/api/projects/${projectId}/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }).then((r) => r.json());
+
+  if (state === "live") return <Link className="onair live" href={wonId ? `/won/${wonId}` : "/won"} title="Won. Open the Live project."><i />Live</Link>;
 
   async function click() {
     if (busy) return;
-    if (live) {
-      if (!window.confirm(`Take “${name}” off air? Its open deals are put on hold in the CRM (Go live resumes them).`)) return;
-      setBusy("off"); await post("live", { on: false }); setBusy(null); router.refresh(); return;
+    if (state === "pursue") {
+      if (!window.confirm(`Move “${name}” back to Stock? Its deal is put on hold in the CRM; Pursue resumes it.`)) return;
+      setBusy("off"); await post("live", { on: false });
+    } else {
+      setBusy("on");
+      const r = await post("live", { on: true });
+      if (r.research) void post("research").then(() => router.refresh());
     }
-    setBusy("live");
-    const r = await post("live", { on: true });
-    router.refresh();
-    if (r.research) { setBusy("research"); await post("research"); }
     setBusy(null); router.refresh();
   }
-
-  const state = busy === "research" || busy === "live" ? "busy" : live ? "live" : "off";
-  const text = busy === "research" ? "Researching" : busy === "live" ? "Going live" : busy === "off" ? "Stopping" : live ? "Live" : "Go live";
-  const title = live ? "You're working this project. Click to take it off air." : "Mark as live: opens a deal per venture in the CRM and researches the project.";
-  return <button type="button" className={`onair ${state}`} onClick={click} disabled={!!busy} title={title} aria-pressed={live}><i />{text}</button>;
+  const on = state === "pursue";
+  return <button type="button" className={`onair ${on ? "pursue" : "quiet"}`} onClick={click} disabled={!!busy} aria-pressed={on}
+    title={on ? "You're chasing this project. Click to move it back to Stock." : "Start chasing: adds it to the CRM and looks up missing details."}>
+    {on ? <i /> : null}{busy ? "Saving" : researching && on ? "Pursue ·  checking" : "Pursue"}</button>;
 }
 
-/** Re-run research on a live project. */
-export function ResearchAgain({ projectId }: { projectId: string }) {
+/** Look up missing facts on the web. */
+export function FindDetails({ projectId, className = "link-btn" }: { projectId: string; className?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  return <button type="button" className="link-btn" disabled={busy} onClick={async () => {
-    setBusy(true); router.refresh();
-    await fetch(`/api/projects/${projectId}/research`, { method: "POST" }); setBusy(false); router.refresh();
-  }}>{busy ? "Researching…" : "Research again"}</button>;
+  return <button type="button" className={className} disabled={busy} onClick={async () => {
+    setBusy(true); await fetch(`/api/projects/${projectId}/research`, { method: "POST" }); setBusy(false); router.refresh();
+  }}>{busy ? "Looking it up…" : "Find missing details"}</button>;
 }

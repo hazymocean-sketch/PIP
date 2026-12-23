@@ -74,7 +74,7 @@ export async function pickDiscoveries(sessionId: string) {
   for (const c of session.candidates.items) { const k = normalizeUrl(c.url) ?? c.url; if (!seen.has(k)) { seen.add(k); items.push(c); } }
   const known = items.length ? new Set((await db.execute(sql`select normalized_url from discoveries where normalized_url in (${sql.join([...seen].map((u) => sql`${u}`), sql`, `)})`)).rows.map((r: any) => r.normalized_url)) : new Set();
   const fresh = items.filter((c) => !known.has(normalizeUrl(c.url) ?? c.url)).slice(0, 48);
-  const stats = { results: items.length, alreadySeenUrls: items.length - fresh.length, notProjects: 0, outsideUae: 0, alreadyKnown: 0, kept: 0, shortLead: 0, aiError: null as string | null };
+  const stats = { results: items.length, alreadySeenUrls: items.length - fresh.length, notProjects: 0, outsideUae: 0, alreadyKnown: 0, kept: 0, shortLead: 0, detailed: 0, aiError: null as string | null };
   if (!ai || !fresh.length) return { ...stats, aiError: ai ? null : "AI not connected" };
 
   const ventures = await db.select().from(S.ventures).where(eq(S.ventures.active, true)).orderBy(S.ventures.sortOrder);
@@ -130,6 +130,7 @@ export async function pickDiscoveries(sessionId: string) {
   const chosen = [...short, ...rest].slice(0, keep);
 
   const ventureByName = new Map(ventures.flatMap((v) => [[normalizeName(v.name), v.id], [normalizeName(v.name.replace(/\s*\(.*\)\s*$/, "")), v.id]] as [string, string][]));
+  const saved: { id: string; brief: DiscoveryBrief; location: string | null }[] = [];
   for (const c of chosen) {
     const brief: DiscoveryBrief = {
       projectName: c.project_name!, headline: c.src.title, summary: c.summary ?? null, why: c.why ?? null, value: real(c.value) ? c.value : null,
@@ -149,9 +150,33 @@ export async function pickDiscoveries(sessionId: string) {
       suggestedVentureIds: ventureIds.length ? ventureIds : null,
     }).returning();
     await emitEvent("discovery.created", "discovery", d.id, { shortLead: c.sl.yes });
+    saved.push({ id: d.id, brief, location: d.location });
     stats.kept++; if (c.sl.yes) stats.shortLead++;
   }
+  // Second pass: look each find up by name to fill in developer, contractor and handover date
+  const done = await Promise.all(saved.map((x) => fillDiscovery(x).catch(() => 0)));
+  stats.detailed = done.filter(Boolean).length;
   return stats;
+}
+
+/** Fill the blanks in one discovery's brief from the web. Only empty facts; returns how many were filled. */
+export async function fillDiscovery(d: { id: string; brief: DiscoveryBrief; location: string | null }) {
+  if (d.brief.developer && d.brief.mainContractor && d.brief.opening) return 0;
+  const { findFacts } = await import("./facts");
+  const { facts, results } = await findFacts({ name: d.brief.projectName, where: d.location });
+  if (!facts) return 0;
+  const b: DiscoveryBrief = { ...d.brief }; let n = 0;
+  if (!b.developer && facts.developer) { b.developer = facts.developer; n++; }
+  if (!b.mainContractor && facts.main_contractor) { b.mainContractor = facts.main_contractor; n++; }
+  if (!b.opening && facts.expected_completion) { b.opening = facts.expected_completion; n++; }
+  if ((!b.stage || b.stage === "unknown") && facts.development_stage && STAGES.includes(facts.development_stage) && facts.development_stage !== "unknown") { b.stage = facts.development_stage; n++; }
+  const known = new Set((b.others ?? []).map((o) => normalizeName(o.name)));
+  for (const o of facts.others ?? []) if (!known.has(normalizeName(o.name)) && (b.others ?? []).length < 8) { b.others = [...(b.others ?? []), o]; n++; }
+  if (!n) return 0;
+  const have = new Set((b.sources ?? []).map((s) => s.url));
+  b.sources = [...(b.sources ?? []), ...results.filter((r) => !have.has(r.url)).slice(0, 4).map((r) => ({ url: r.url, title: r.title }))];
+  await db.update(S.discoveries).set({ brief: b, developerName: b.developer ?? null, operatorName: sql`coalesce(${S.discoveries.operatorName}, ${(b.others ?? []).find((o) => /operator/i.test(o.role))?.name ?? null})`, updatedAt: new Date() }).where(eq(S.discoveries.id, d.id));
+  return n;
 }
 
 export function pickReport(st: NonNullable<Awaited<ReturnType<typeof pickDiscoveries>>>, keep: number) {
@@ -159,6 +184,7 @@ export function pickReport(st: NonNullable<Awaited<ReturnType<typeof pickDiscove
     `Kept ${st.kept} of ${st.results} search result(s) — ${st.shortLead} short lead time (target 2–3), best ${keep} per run.`,
     `Skipped: ${st.alreadySeenUrls} already seen, ${st.notProjects} not a specific project, ${st.outsideUae} outside the UAE, ${st.alreadyKnown} already in Discover/Projects.`,
   ];
+  if (st.kept) lines.push(`Looked up developer, contractor and handover date by name: details added to ${st.detailed} of ${st.kept}.`);
   if (st.shortLead < 2 && st.kept) lines.push(`Only ${st.shortLead} short-lead project(s) found in this run's results — none were invented to fill the target.`);
   if (st.aiError) lines.push(`AI issue: ${st.aiError}`);
   return lines.join("\n");

@@ -1,4 +1,4 @@
-export const maxDuration = 120; // the AI reads and picks results here
+export const maxDuration = 300; // the AI reads and picks results, then looks up details for each find
 import { NextResponse, type NextRequest } from "next/server";
 import { currentUser } from "@/server/auth";
 import { finishDiscoverySession } from "@/server/research";

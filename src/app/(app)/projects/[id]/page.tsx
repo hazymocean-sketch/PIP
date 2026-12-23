@@ -1,21 +1,23 @@
 import { ConfirmButton } from "@/components/discovery-client";
-import { LiveButton } from "@/components/live-button";
+import { FindDetails, StateButton } from "@/components/live-button";
 import { isUuid } from "@/lib/normalize";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { desc, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as S from "@/db/schema";
 import * as C from "@/lib/constants";
 import { computeScore } from "@/lib/scoring";
-import { addProjectCompany, addProjectContact, deleteEntity, removeProjectCompany, removeProjectContact, saveScore, setProjectVentures, createResearchSession, mergeProjectAction } from "@/server/actions";
+import { addProjectCompany, addProjectContact, deleteEntity, removeProjectCompany, removeProjectContact, saveScore, setProjectVentures, mergeProjectAction } from "@/server/actions";
 import { findDuplicateProjects } from "@/server/research";
 import { refOptions } from "@/server/entities";
-import { ActivitiesPanel, AgentButton, SourcesPanel, TasksPanel } from "@/components/panels";
+import { ActivitiesPanel, SourcesPanel, TasksPanel } from "@/components/panels";
 import { DecisionMakers } from "@/components/decision-makers";
 import { linkedinCompanySearch, linkedinPeopleSearch } from "@/server/lusha";
 import { projectShortLead } from "@/lib/short-lead";
-import { Badge, Card, DeleteForm, Demo, Empty, Flash, Hint, PageHead, Score, StatusBadge, Val, fmtDate, fmtMoney, Sim } from "@/components/ui";
+import { profileFor } from "@/lib/project-type";
+import { stateSql, type ProjectState } from "@/server/project-state";
+import { Badge, Card, DeleteForm, Demo, Empty, Flash, Hint, PageHead, Score, StatusBadge, Val, fmtDate, fmtMoney } from "@/components/ui";
 import { Submit } from "@/components/client";
 import { Icon } from "@/components/icons";
 
@@ -24,7 +26,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const [p] = await db.select().from(S.projects).where(eq(S.projects.id, id));
   if (!p) notFound();
   // Everything below depends only on the project row, so fetch it all in parallel.
-  const [[sector], [sub], ventures, pv, linkedR, peopleR, oppsR, research, runsR, dups, factors, companies, contacts] = await Promise.all([
+  const [[sector], [sub], ventures, pv, linkedR, peopleR, oppsR, dups, factors, companies, contacts] = await Promise.all([
     p.sectorId ? db.select().from(S.sectors).where(eq(S.sectors.id, p.sectorId)) : Promise.resolve([] as (typeof S.sectors.$inferSelect)[]),
     p.subSectorId ? db.select().from(S.sectors).where(eq(S.sectors.id, p.subSectorId)) : Promise.resolve([] as (typeof S.sectors.$inferSelect)[]),
     db.select().from(S.ventures).orderBy(S.ventures.sortOrder),
@@ -32,8 +34,6 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     db.execute(sql`select pc.role, pc.notes, c.id, c.name, c.category, c.is_demo from project_companies pc join companies c on c.id = pc.company_id where pc.project_id = ${id} order by pc.role`),
     db.execute(sql`select pc.role, k.id, k.full_name, k.position, k.relationship_status, k.email, k.phone, k.profile_url, k.contact_source, c.name as company from project_contacts pc join contacts k on k.id = pc.contact_id left join companies c on c.id = k.company_id where pc.project_id = ${id}`),
     db.execute(sql`select o.*, v.name as venture, st.name as stage from opportunities o left join ventures v on v.id = o.venture_id left join pipeline_stages st on st.id = o.stage_id where o.project_id = ${id} order by o.created_at`),
-    db.select().from(S.researchSessions).where(eq(S.researchSessions.projectId, id)).orderBy(desc(S.researchSessions.createdAt)),
-    db.execute(sql`select r.id, r.status, r.summary, r.created_at, r.is_simulated, a.name from agent_runs r join agents a on a.id = r.agent_id where r.target_type = 'project' and r.target_id = ${id} order by r.created_at desc limit 5`),
     findDuplicateProjects(p.name, p.id),
     db.select().from(S.scoringFactors).orderBy(S.scoringFactors.sortOrder),
     refOptions("companies"),
@@ -41,7 +41,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   ]);
   const slDisc = (await db.execute(sql`select d.brief->>'shortLeadReason' as reason from discoveries d where d.project_id = ${id} and d.short_lead order by d.created_at desc limit 1`)).rows[0] as { reason: string | null } | undefined;
   const sl = projectShortLead({ fromDiscovery: !!slDisc, discoveryReason: slDisc?.reason, expectedCompletion: p.expectedCompletion });
-  const linked = linkedR.rows as any[], people = peopleR.rows as any[], opps = oppsR.rows as any[], runs = runsR.rows as any[];
+  const linked = linkedR.rows as any[], people = peopleR.rows as any[], opps = oppsR.rows as any[];
+  const { state, won_id: wonId } = (await db.execute(sql`select ${stateSql} as state, (select w.id from won_projects w join opportunities wo on wo.id = w.opportunity_id where wo.project_id = p.id order by w.won_at desc limit 1) as won_id from projects p where p.id = ${id}`)).rows[0] as { state: ProjectState; won_id: string | null };
+  const pf = profileFor(sector?.slug, sub?.slug);
   const score = computeScore(factors, p.scoreBreakdown ?? {});
   const back = `/projects/${id}`;
   const roleLabel = (r: string) => C.label(C.COMPANY_CATEGORY, r);
@@ -50,10 +52,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   return (
     <>
       <PageHead title={<>{sl.yes ? <span className="sl-badge big" title={sl.reason ?? "Short lead time"} style={{ marginRight: 10, verticalAlign: 6 }}><i />Short lead</span> : null}{p.name} <Demo on={p.isDemo} /></>} crumbs={[{ href: "/projects", label: "Projects" }]}
-        sub={<span className="row"><StatusBadge value={p.status} opts={C.PROJECT_STATUS} /><StatusBadge value={p.verificationStatus} opts={C.VERIFICATION} /><Score value={p.opportunityScore} /><span className="muted small">Updated {fmtDate(p.updatedAt, true)}</span></span>}
+        sub={<span className="row">{p.status === "lost" ? <Badge tone="bad">Lost</Badge> : state === "stock" ? <Badge tone="outline">Stock</Badge> : null}<StatusBadge value={p.verificationStatus} opts={C.VERIFICATION} /><Score value={p.opportunityScore} /><span className="muted small">Updated {fmtDate(p.updatedAt, true)}</span></span>}
         actions={<>
-          <LiveButton projectId={id} live={p.isLive} researching={p.liveResearchStatus === "running" && !!p.liveResearchAt && Date.now() - new Date(p.liveResearchAt).getTime() < 180000} name={p.name} />
-          <AgentButton agentKey="research" label="Run Research agent" targetType="project" targetId={id} instruction={`Research ${p.name}`} back={back} />
+          <StateButton projectId={id} state={state} wonId={wonId} researching={p.liveResearchStatus === "running" && !!p.liveResearchAt && Date.now() - new Date(p.liveResearchAt).getTime() < 180000} name={p.name} />
+          <FindDetails projectId={id} className="btn" />
           <Link className="btn primary" href={`/projects/${id}/edit`}><Icon name="edit" />Edit</Link>
         </>} />
       <Flash sp={sp} />
@@ -69,20 +71,19 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         <div className="stack">
           <Card title="Project intelligence">
             <dl className="kv">
-              <dt>Project type</dt><dd><Val v={p.projectType} /></dd>
-              <dt>Sector</dt><dd><Val v={[sector?.name, sub?.name].filter(Boolean).join(" › ")} /></dd>
+              <dt>Project type</dt><dd><Val v={[sector?.name, sub?.name].filter(Boolean).join(" › ") || p.projectType} />{sector && p.projectType ? <span className="faint"> · {p.projectType}</span> : null}</dd>
               <dt>Location</dt><dd><Val v={[p.address, p.city, p.country].filter(Boolean).join(", ")} /></dd>
               <dt>Developer / owner</dt><dd><Val v={[byRole("developer"), byRole("owner")].filter(Boolean).join(" · ")} unknown="Not confirmed" /></dd>
-              <dt>Operator / brand</dt><dd><Val v={[byRole("operator"), p.brand].filter(Boolean).join(" · ")} unknown="Not confirmed" /></dd>
+              {pf.operator || p.brand ? <><dt>Operator / brand</dt><dd><Val v={[byRole("operator"), p.brand].filter(Boolean).join(" · ")} unknown="Not confirmed" /></dd></> : null}
               <dt>Consultants</dt><dd><Val v={[byRole("architect"), byRole("interior_designer"), byRole("consultant"), byRole("project_manager")].filter(Boolean).join(" · ")} unknown="Not confirmed" /></dd>
               <dt>Contractor</dt><dd><Val v={[byRole("main_contractor"), byRole("fitout_contractor")].filter(Boolean).join(" · ")} unknown="Not confirmed" /></dd>
               <dt>Development stage</dt><dd>{C.label(C.DEVELOPMENT_STAGE, p.developmentStage)}</dd>
               <dt>Procurement stage</dt><dd>{C.label(C.PROCUREMENT_STAGE, p.procurementStage)}</dd>
-              <dt>Rooms / units</dt><dd><Val v={p.roomsUnits} /></dd>
+              {pf.units || p.roomsUnits ? <><dt>{pf.units ?? "Units"}</dt><dd><Val v={p.roomsUnits} /></dd></> : null}
               <dt>Size</dt><dd><Val v={p.size} /></dd>
-              <dt>Estimated value</dt><dd>{p.estimatedValue ? <>{fmtMoney(p.estimatedValue, p.valueCurrency)} <Badge tone={p.valueBasis === "confirmed" ? "good" : p.valueBasis === "estimate" ? "sim" : "info"}>{C.label(C.VALUE_BASIS, p.valueBasis)}</Badge></> : <span className="unknown">Unknown</span>}</dd>
+              <dt>Expected value</dt><dd>{p.estimatedValue ? <>{fmtMoney(p.estimatedValue, p.valueCurrency)}{p.valueBasis !== "unknown" ? <> <Badge tone={p.valueBasis === "confirmed" ? "good" : p.valueBasis === "estimate" ? "sim" : "info"}>{C.label(C.VALUE_BASIS, p.valueBasis)}</Badge></> : null}</> : <span className="unknown">Unknown</span>}</dd>
               <dt>Announced</dt><dd><Val v={fmtDate(p.announcementDate)} /></dd>
-              <dt>Expected completion</dt><dd><Val v={p.expectedCompletion} /></dd>
+              <dt>Handover</dt><dd><Val v={p.expectedCompletion} /></dd>
               <dt>Procurement packages</dt><dd className="pre"><Val v={p.procurementPackages} unknown="Not identified" /></dd>
             </dl>
             {p.description ? <><hr className="sep" /><div className="pre">{p.description}</div></> : null}
@@ -105,20 +106,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
           <DecisionMakers projectId={id} />
 
-          <Card title="In the CRM" sub="A project enters the CRM when you press Go live: one deal opens per linked venture. Close them as won or lost on the CRM page." tight actions={opps.length ? <Link className="btn sm" href={`/pipeline?project=${id}`}>View pipeline</Link> : null}>
-            {opps.length ? <div className="table-wrap"><table className="t"><thead><tr><th>Opportunity</th><th>Venture</th><th>Stage</th><th>Priority</th><th>Next action</th></tr></thead><tbody>
-              {opps.map((o) => <tr key={o.id}><td><Link className="title" href={`/opportunities/${o.id}`}>{o.title}</Link></td><td>{o.venture ?? "—"}</td><td>{o.stage ?? C.label(C.COMMERCIAL_STATUS, o.commercial_status)}</td><td><StatusBadge value={o.priority} opts={C.PRIORITY} /></td><td className="small"><Val v={o.next_action} unknown="None set" /></td></tr>)}
-            </tbody></table></div> : <Empty title={p.isLive ? "Live — no deals yet" : "Not in the CRM yet"}>{p.isLive ? "Link a venture above and its deal opens automatically." : "Press Go live at the top of this page when you start working this project."}</Empty>}
+          <Card title="In the CRM" sub="Pursue adds this project to the CRM: one deal and one stage, whatever the number of ventures. Won makes it Live." tight actions={opps.length ? <Link className="btn sm" href={`/pipeline?project=${id}`}>View pipeline</Link> : null}>
+            {opps.length ? <div className="table-wrap"><table className="t"><thead><tr><th>Deal</th><th>Ventures</th><th>Stage</th><th>Priority</th><th>Next action</th></tr></thead><tbody>
+              {opps.map((o) => <tr key={o.id}><td><Link className="title" href={`/opportunities/${o.id}`}>{o.title}</Link></td><td>{ventures.filter((v) => pv.some((x) => x.ventureId === v.id)).map((v) => v.name.replace(/\s*\(.*\)\s*$/, "")).join(" / ") || "—"}</td><td>{o.stage ?? C.label(C.COMMERCIAL_STATUS, o.commercial_status)}</td><td><StatusBadge value={o.priority} opts={C.PRIORITY} /></td><td className="small"><Val v={o.next_action} unknown="None set" /></td></tr>)}
+            </tbody></table></div> : <Empty title="Not in the CRM yet">Press <b>Pursue</b> at the top of this page when you start chasing this project.</Empty>}
           </Card>
 
           <SourcesPanel target={{ projectId: id }} back={back} />
-
-          <Card title="Research" tight actions={<form action={createResearchSession}><input type="hidden" name="kind" value="project" /><input type="hidden" name="projectId" value={id} /><Submit className="btn sm">New research session</Submit></form>}>
-            {research.length || runs.length ? <div className="list">
-              {research.map((r) => <Link key={r.id} href={`/research/${r.id}`} className="li"><div className="grow"><div className="ttl">{r.title}</div><div className="meta">{C.label(C.RESEARCH_KIND, r.kind)} · {fmtDate(r.createdAt)} · {r.provider}</div></div><StatusBadge value={r.status === "open" ? "in_progress" : r.status} opts={C.TASK_STATUS.concat(C.RUN_STATUS)} /></Link>)}
-              {runs.map((r) => <Link key={r.id} href={`/agents/runs/${r.id}`} className="li"><div className="grow"><div className="ttl">{r.name}</div><div className="meta">{r.summary}</div></div><Sim on={r.is_simulated} /><StatusBadge value={r.status} opts={C.RUN_STATUS} /></Link>)}
-            </div> : <Empty title="No research yet">Open a structured research session or run the Research agent.</Empty>}
-          </Card>
 
           <TasksPanel where={eq(S.tasks.projectId, id)} back={back} newHref={`/tasks/new?projectId=${id}`} />
           <ActivitiesPanel where={eq(S.activities.projectId, id)} newHref={`/activities/new?projectId=${id}`} />

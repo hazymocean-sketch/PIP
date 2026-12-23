@@ -5,9 +5,9 @@ import { useFormStatus } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export function Submit({ children, className = "btn primary", pendingText = "Working…", name, value }: { children: React.ReactNode; className?: string; pendingText?: string; name?: string; value?: string }) {
+export function Submit({ children, className = "btn primary", pendingText = "Working…", name, value, disabled }: { children: React.ReactNode; className?: string; pendingText?: string; name?: string; value?: string; disabled?: boolean }) {
   const { pending } = useFormStatus();
-  return <button type="submit" className={className} disabled={pending} name={name} value={value}>{pending ? pendingText : children}</button>;
+  return <button type="submit" className={className} disabled={pending || disabled} name={name} value={value}>{pending ? pendingText : children}</button>;
 }
 
 /** Nav link. `match` lists extra path prefixes that should also mark it active (consolidated sections). */

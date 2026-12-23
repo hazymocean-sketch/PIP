@@ -14,12 +14,14 @@ export default async function Automations({ searchParams }: { searchParams: Prom
     (select max(created_at) from workflow_runs r where r.workflow_id = w.id) as last_run,
     (select count(*) from workflow_runs r where r.workflow_id = w.id and r.status = 'failed')::int as failed
     from workflows w left join ventures v on v.id = w.venture_id order by w.enabled desc, w.name`)).rows as any[];
-  const cron = !!process.env.CRON_SECRET;
+  const seen = Object.fromEntries((await db.execute(sql`select key, value->>'at' as at from app_settings where key in ('scheduler_timer','scheduler_app')`)).rows.map((r: any) => [r.key, r.at]));
+  const when = (k: string) => (seen[k] ? fmtDate(new Date(seen[k]), true) : "not yet");
   return (<>
-    <PageHead title="Automation" sub={`Workflows run on a schedule, when something happens (an event), or manually. Events run instantly; schedules and retries run on each "tick" — ${cron ? "the scheduler is configured." : "set CRON_SECRET + Vercel Cron in production, or use Run tick now."} Templates start disabled.`}
+    <PageHead title="Automation" sub={`Workflows run on a schedule, when something happens (an event), or manually. Events run instantly. Scheduled jobs start from the server timer, or from PIP itself while you have it open.`}
       actions={<><form action={tickNow}><Submit className="btn" pendingText="Running…">Run tick now</Submit></form><Link className="btn primary" href="/automations/new"><Icon name="plus" />New workflow</Link></>} />
     <SectionTabs section="automation" active="Workflows" />
     <Flash sp={sp} />
+    <p className="muted small" style={{ margin: "0 0 10px" }}>Last check by the server timer: <b>{when("scheduler_timer")}</b> · Last job started by PIP while open: <b>{when("scheduler_app")}</b></p>
     <Card tight>{rows.length ? <div className="table-wrap"><table className="t"><thead><tr><th>Workflow</th><th>Trigger</th><th>Mode</th><th>Venture</th><th>Steps</th><th>Runs</th><th>Last run</th><th>Status</th></tr></thead><tbody>
       {rows.map((w) => <tr key={w.id}><td><Link className="title" href={`/automations/${w.id}`}>{w.name}</Link> <Demo on={w.is_demo} /><div className="muted small">{w.description}</div></td>
         <td className="small">{w.trigger_type === "event" ? `On ${C.label(C.EVENT_TYPES, w.event_type)}` : w.trigger_type === "schedule" ? `Every ${w.schedule?.every}${w.schedule?.at ? ` at ${w.schedule.at}` : ""}${w.next_run_at ? ` · next ${fmtDate(w.next_run_at, true)}` : ""}` : "Manual"}</td>

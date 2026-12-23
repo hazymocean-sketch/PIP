@@ -12,7 +12,7 @@ import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { syncCalendar } from "@/server/gcal";
 import { db } from "@/db";
 import {
-  approvals, discoveries, events, newsItems, opportunities, projects, tasks, workflowRunLogs, workflowRuns, workflows,
+  appSettings, approvals, discoveries, events, newsItems, opportunities, projects, tasks, workflowRunLogs, workflowRuns, workflows,
   type WorkflowStep,
 } from "@/db/schema";
 import { addDays, notify, renderTemplate } from "@/server/core";
@@ -274,9 +274,19 @@ export async function processEvents(limit = 50) {
   return started;
 }
 
-/** Called by /api/cron/tick (Vercel Cron) or the "Run tick now" button. */
-export async function tick(now = new Date()) {
-  const result = { events: 0, scheduled: 0, retried: 0, overdueEvents: 0, calendarTasks: 0 };
+/** Is anything scheduled due right now? (Cheap check used while PIP is open.) */
+export async function workDue(now = new Date()) {
+  const [w] = await db.select({ id: workflows.id }).from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule"), or(isNull(workflows.nextRunAt), lte(workflows.nextRunAt, now)))).limit(1);
+  if (w) return true;
+  const [r] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, now))).limit(1);
+  return !!r;
+}
+
+export type TickSource = "timer" | "app" | "manual";
+/** Runs whatever is due. Called by Vercel's timer (/api/cron/tick), by PIP itself while it is open (/api/tick), or by hand. */
+export async function tick(now = new Date(), source: TickSource = "manual") {
+  await db.insert(appSettings).values({ key: `scheduler_${source}`, value: { at: now.toISOString() } }).onConflictDoUpdate({ target: appSettings.key, set: { value: { at: now.toISOString() }, updatedAt: new Date() } });
+  const result = { events: 0, scheduled: 0, retried: 0, overdueEvents: 0, calendarTasks: 0, more: false };
   // 0. Google Calendar → tasks (insert-only; no-op when GCAL_ICS_URL is unset)
   const cal = await syncCalendar().catch(() => null);
   result.calendarTasks = cal?.created ?? 0;
@@ -296,15 +306,21 @@ export async function tick(now = new Date()) {
   let discoveryRuns = 0;
   for (const wf of due) {
     const heavy = (wf.steps ?? []).some((s) => s.type === "run_discovery");
-    if (heavy && wf.nextRunAt !== null && discoveryRuns >= 2) continue;
+    if (heavy && wf.nextRunAt !== null && discoveryRuns >= 2) { result.more = true; continue; }
+    // Claim it first, so two checks at the same moment never run the same job twice
+    const claimed = await db.update(workflows).set({ nextRunAt: nextScheduledRun(wf.schedule, now) })
+      .where(and(eq(workflows.id, wf.id), wf.nextRunAt === null ? isNull(workflows.nextRunAt) : lte(workflows.nextRunAt, now))).returning({ id: workflows.id });
+    if (!claimed.length) continue;
     if (heavy && wf.nextRunAt !== null) discoveryRuns++;
-    await db.update(workflows).set({ nextRunAt: nextScheduledRun(wf.schedule, now) }).where(eq(workflows.id, wf.id));
     if (wf.nextRunAt === null) continue; // first tick only sets the schedule
     await startWorkflowRun(wf.id, { source: "schedule" });
     result.scheduled++;
   }
   // 4. Retries
   const retries = await db.select().from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, now)));
-  for (const r of retries) { await executeRun(r.id); result.retried++; }
+  for (const r of retries) {
+    const claimed = await db.update(workflowRuns).set({ status: "running" }).where(and(eq(workflowRuns.id, r.id), eq(workflowRuns.status, "retrying"))).returning({ id: workflowRuns.id });
+    if (claimed.length) { await executeRun(r.id); result.retried++; }
+  }
   return result;
 }

@@ -29,7 +29,7 @@ describe("Sector searches", () => {
 });
 
 describe("One project, several ventures", () => {
-  it("saving the same project again adds the venture instead of a duplicate (and opens its deal if live)", async () => {
+  it("saving the same project again adds the venture instead of a duplicate (still one deal if pursued)", async () => {
     const [cal, moog] = await db.select().from(S.ventures).orderBy(S.ventures.sortOrder).limit(2);
     const [d1] = await db.insert(S.discoveries).values({ title: "Holm One tower announced", normalizedTitle: "holm one tower announced", kind: "project" }).returning();
     const p = await saveDiscoveryAsProject(d1.id, { name: "Holm One Test", ventureIds: [cal.id] });
@@ -41,7 +41,7 @@ describe("One project, several ventures", () => {
     const vs = await db.select().from(S.projectVentures).where(eq(S.projectVentures.projectId, p.id));
     expect(vs.length).toBe(2);
     const deals = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, p.id));
-    expect(deals.map((x) => x.ventureId).sort()).toEqual([cal.id, moog.id].sort());
+    expect(deals.length).toBe(1);
     const count = await db.select().from(S.projects).where(eq(S.projects.normalizedName, p.normalizedName!));
     expect(count.length).toBe(1);
   });
@@ -121,14 +121,14 @@ describe("Open deal = live project", () => {
 });
 
 describe("Friday discovery plan", () => {
-  it("all 7 sectors (hotels included) run weekly on Friday, an hour apart; old daily/RAK schedules switched off", async () => {
+  it("all 7 sectors (hotels included) are due weekly on Friday 08:00; old daily/RAK schedules switched off", async () => {
     const { seedBase } = await import("@/server/seed");
     await db.insert(S.workflows).values({ name: "Daily discovery — hotels & resorts (UAE)", triggerType: "schedule", schedule: { every: "day", at: "06:30" }, enabled: true, steps: [] }).onConflictDoNothing();
     await seedBase();
     const wfs = (await db.select().from(S.workflows)).filter((w) => w.name.startsWith("Weekly discovery —") && w.enabled && !w.name.includes("Ras Al Khaimah"));
     expect(wfs.length).toBe(7);
     expect(wfs.every((w) => (w.schedule as any).every === "week" && (w.schedule as any).weekday === 5)).toBe(true);
-    expect(new Set(wfs.map((w) => (w.schedule as any).at)).size).toBe(7);
+    expect(new Set(wfs.map((w) => (w.schedule as any).at)).size).toBe(1);
     expect(wfs.some((w) => w.name.includes("Hotels"))).toBe(true);
     const daily = (await db.select().from(S.workflows)).filter((w) => w.name === "Daily discovery — hotels & resorts (UAE)");
     expect(daily.every((w) => !w.enabled)).toBe(true);

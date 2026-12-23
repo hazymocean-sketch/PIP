@@ -21,7 +21,7 @@ export const PROJECT_FIELDS: FieldDef[] = [
   { name: "developmentStage", label: "Development stage", type: "select", options: C.DEVELOPMENT_STAGE },
   { name: "procurementStage", label: "Construction / procurement stage", type: "select", options: C.PROCUREMENT_STAGE },
   { name: "procurementPackages", label: "Potential procurement packages", type: "textarea", wide: true, placeholder: "FF&E, OS&E, feature finishes, signage…" },
-  { name: "estimatedValue", label: "Estimated project value", type: "money" },
+  { name: "estimatedValue", label: "Expected value", type: "money" },
   { name: "valueCurrency", label: "Currency", type: "text" },
   { name: "valueBasis", label: "Value basis", type: "select", options: C.VALUE_BASIS, help: "Internal estimates are never shown as fact." },
   { name: "roomsUnits", label: "Rooms / keys / units", type: "int" },
@@ -75,12 +75,10 @@ export const OPPORTUNITY_FIELDS: FieldDef[] = [
   { name: "notes", label: "Notes", type: "textarea", wide: true },
 ];
 
+/** Tasks and meetings use one short form (components/agenda-form). */
 export const TASK_FIELDS: FieldDef[] = [
   { name: "title", label: "Task", type: "text", required: true, wide: true },
   { name: "projectId", label: "Project", type: "ref", ref: "projects" },
-  { name: "opportunityId", label: "Deal (venture)", type: "ref", ref: "opportunities", help: "Leave empty if the project has one deal — it's linked automatically." },
-  { name: "pipelineStage", label: "Pipeline stage", type: "select", options: C.TASK_STAGE, wide: true, help: "Leave on Auto to use the stage the deal is at now. The task shows under this phase in the CRM." },
-  { name: "priority", label: "Priority", type: "select", options: C.PRIORITY },
   { name: "dueDate", label: "Due date", type: "date" },
   { name: "notes", label: "Notes", type: "textarea", wide: true },
 ];
@@ -89,13 +87,8 @@ export const MEETING_FIELDS: FieldDef[] = [
   { name: "title", label: "Meeting", type: "text", required: true, wide: true },
   { name: "startsAt", label: "Starts (Dubai time)", type: "datetime", required: true },
   { name: "endsAt", label: "Ends (optional)", type: "datetime" },
-  { name: "location", label: "Location / link", type: "text" },
-  { name: "status", label: "Status", type: "select", options: C.MEETING_STATUS },
   { name: "projectId", label: "Project", type: "ref", ref: "projects" },
-  { name: "opportunityId", label: "Deal", type: "ref", ref: "opportunities" },
-  { name: "companyId", label: "Company", type: "ref", ref: "companies" },
-  { name: "contactId", label: "Contact", type: "ref", ref: "contacts" },
-  { name: "notes", label: "Notes / agenda", type: "textarea", wide: true },
+  { name: "notes", label: "Notes", type: "textarea", wide: true },
 ];
 
 export const ACTIVITY_FIELDS: FieldDef[] = [

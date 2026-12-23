@@ -28,26 +28,27 @@ export default async function OppPage({ params, searchParams }: { params: Promis
   ]);
   const stages = o.ventureId ? await db.select().from(S.pipelineStages).where(eq(S.pipelineStages.ventureId, o.ventureId)) : [];
   const dms = dmsR.rows as any[];
+  const vens = o.projectId ? ((await db.execute(sql`select v.name from project_ventures pv join ventures v on v.id = pv.venture_id where pv.project_id = ${o.projectId} order by v.sort_order`)).rows as { name: string }[]).map((x) => x.name.replace(/\s*\(.*\)\s*$/, "")).join(" / ") : "";
   const wonMap = await wonForDeals([id], new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10));
   const dealTasks = (await db.execute(sql`select id, title, status, due_date, completed_at, pipeline_stage, opportunity_id from tasks where opportunity_id = ${id} and status <> 'cancelled' order by due_date nulls last, created_at`)).rows as PTask[];
   const back = `/opportunities/${id}`;
   return (<>
     <PageHead title={<>{o.title} <Demo on={o.isDemo} /></>} crumbs={[{ href: "/opportunities", label: "CRM" }]}
-      sub={<span className="row"><span>{v?.name ?? "No venture"}</span><StatusBadge value={o.qualificationStatus} opts={C.QUALIFICATION_STATUS} /><StatusBadge value={o.commercialStatus} opts={C.COMMERCIAL_STATUS} /><StatusBadge value={o.priority} opts={C.PRIORITY} /></span>}
+      sub={<span className="row"><span>{vens || v?.name || "No venture"}</span><StatusBadge value={o.qualificationStatus} opts={C.QUALIFICATION_STATUS} /><StatusBadge value={o.commercialStatus} opts={C.COMMERCIAL_STATUS} /><StatusBadge value={o.priority} opts={C.PRIORITY} /></span>}
       actions={<><AgentButton agentKey="outreach" label="Draft outreach" targetType="opportunity" targetId={id} instruction={o.nextAction ?? "Introduce our services for this opportunity"} ventureId={o.ventureId} back={back} />
         <Link className="btn primary" href={`/opportunities/${id}/edit`}><Icon name="edit" />Edit</Link></>} />
     <Flash sp={sp} />
     <section className="card deal-group" style={{ marginBottom: 14 }}>
-      <DealPipeline deal={{ id: o.id, title: o.title, venture_id: o.ventureId, venture: v?.name, stage_id: o.stageId, commercial_status: o.commercialStatus, lost_reason: o.lostReason,
+      <DealPipeline deal={{ id: o.id, title: o.title, venture_id: o.ventureId, venture: v?.name, ventures: vens || null, stage_id: o.stageId, commercial_status: o.commercialStatus, lost_reason: o.lostReason,
         estimated_value: o.estimatedValue, next_action: o.nextAction, follow_up_date: o.followUpDate, project_id: o.projectId, project: p?.name } as Deal} stages={stages as Stage[]} back={back} tasks={dealTasks} showTasks won={wonMap.get(id)} />
     </section>
     <div className="split"><div className="stack">
       <Card title="Opportunity"><dl className="kv">
         <dt>Project</dt><dd>{p ? <Link className="link" href={`/projects/${p.id}`}>{p.name}</Link> : <span className="unknown">Not linked</span>}</dd>
-        <dt>Venture</dt><dd><Val v={v?.name} unknown="Not set" /></dd><dt>Pipeline stage</dt><dd><Val v={st?.name} unknown="Not set" /></dd>
+        <dt>Ventures</dt><dd><Val v={vens || v?.name} unknown="Not set" /></dd><dt>Pipeline stage</dt><dd><Val v={st?.name} unknown="Not set" /></dd>
         <dt>Type</dt><dd><Val v={o.opportunityType} /></dd><dt>Potential scope</dt><dd className="pre"><Val v={o.scope} /></dd>
         {o.commercialStatus === "lost" ? <><dt>Lost reason</dt><dd><Val v={o.lostReason} unknown="Not recorded" /></dd></> : null}
-        <dt>Estimated value</dt><dd><Val v={fmtMoney(o.estimatedValue, o.valueCurrency)} /></dd>
+        <dt>Expected value</dt><dd><Val v={fmtMoney(o.estimatedValue, o.valueCurrency)} /></dd>
         <dt>Next action</dt><dd><Val v={o.nextAction} unknown="None set" /></dd><dt>Follow-up</dt><dd><Val v={fmtDate(o.followUpDate)} unknown="Not scheduled" /></dd>
         <dt>Decision-makers (to identify)</dt><dd className="pre"><Val v={o.decisionMakers} unknown="—" /></dd><dt>Notes</dt><dd className="pre"><Val v={o.notes} unknown="—" /></dd>
       </dl></Card>

@@ -11,3 +11,9 @@ export const addMonths = (d: string, n: number) => { const x = new Date(`${d.sli
 export const weekStart = (d: string) => { const dow = (new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7; return addDays(d, -dow); };
 export const startUtc = (d: string) => new Date(`${d}T00:00:00+04:00`);
 export const label = (d: string, opts: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", ...opts });
+
+/** Dubai day + "HH:MM" (24:00 = midnight at the end of the day) → UTC Date. */
+export const atDubai = (day: string, time: string) => new Date(Date.parse(`${day}T00:00:00Z`) - DUBAI_OFFSET_MS + minutes(time) * 60_000);
+export const minutes = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
+export const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+export const isTime = (t: unknown): t is string => typeof t === "string" && (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) || t === "24:00");

@@ -27,7 +27,7 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
       if (!res.ok) throw new Error(res.status === 401 ? "Your session expired — sign in again." : "Could not start the search.");
       const s = (await res.json()) as { sessionId: string; queries: string[]; provider: { label: string } | null };
       setSessionId(s.sessionId);
-      if (!s.provider) { router.push(`/research/${s.sessionId}?ok=${encodeURIComponent("Manual mode: open the search links, then add what you find")}`); return; }
+      if (!s.provider) { router.push(`/discoveries?error=${encodeURIComponent("No search provider is connected (Settings → Integrations)")}`); setPhase("idle"); return; }
       setQueries(s.queries); setPhase("running"); started.current = Date.now();
       const totals = { created: 0, skipped: 0, errors: [] as string[] };
       let picking = false, found = 0;
@@ -50,7 +50,7 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
       const fin = await fetch("/api/discovery/finish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, ...totals }) }).then((r) => r.json()).catch(() => ({}));
       setPhase("done");
       const msg = picking ? `AI kept the best ${fin.created ?? 0} of ${found} results · ${fin.shortLead ?? 0} short lead time` : `${totals.created} new discoveries saved · ${totals.skipped} duplicates skipped`;
-      setTimeout(() => router.push(`/research/${s.sessionId}?ok=${encodeURIComponent(msg)}`), 1600);
+      setTimeout(() => { router.push(`/discoveries?status=all&run=${s.sessionId}&ok=${encodeURIComponent(msg)}`); setPhase("idle"); }, 1600);
     } catch (err) {
       setError((err as Error).message); setPhase("error");
     }
@@ -67,7 +67,7 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
           <div className="field wide"><label htmlFor="dq">What to look for (optional)</label><input id="dq" name="query" placeholder="e.g. new upcoming hotels Riyadh" /></div>
           <div className="field"><label>Sector <Hint text="Pick a sector to run its ready-made searches (up to 6). Leave it on Any to search only your own words — or general project news if you type nothing." /></label><select name="sectorId"><option value="">Any</option>{sectors.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></div>
           <div className="field"><label>Location</label><input name="location" list="disc-locs" placeholder="UAE" /><datalist id="disc-locs">{locations.map((l) => <option key={l} value={l} />)}</datalist></div>
-          <div className="field"><label>Published from</label><input type="date" name="dateFrom" /></div>
+          <div className="field"><label>Published from</label><input type="date" name="dateFrom" min="2000-01-01" max="9999-12-31" /></div>
         </div>
       </fieldset>
 
@@ -85,13 +85,13 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
           </div>
           <div className="sp-bar"><span style={{ width: `${pct}%` }} className={phase === "done" ? "done" : ""} /></div>
           <div className="sp-meta">
-            {phase === "running" && queries[step] ? <span className="sp-q">Search {step + 1} of {queries.length}: “{queries[step]}”</span> : <span className="sp-q">{phase === "picking" ? "AI is reading every result and picking the best (short-lead first)…" : phase === "done" ? `Opening results…` : " "}</span>}
+            {phase === "running" && queries[step] ? <span className="sp-q">Search {step + 1} of {queries.length}: “{queries[step]}”</span> : <span className="sp-q">{phase === "picking" ? "AI reads every result, keeps the best, then looks up developer, contractor and handover date…" : phase === "done" ? `Opening results…` : " "}</span>}
             <span className="sp-eta">{phase === "running" ? (eta === null ? "estimating time…" : eta > 0 ? `~${eta}s left` : "almost done") : ""}</span>
           </div>
           <div className="sp-stats">
             <span><b>{stats.created}</b> {stats.picking ? "results found" : "new"}</span>{stats.picking ? null : <span><b>{stats.skipped}</b> duplicates skipped</span>}{stats.issues ? <span className="bad"><b>{stats.issues}</b> issues</span> : null}
           </div>
-          {phase === "done" && sessionId ? <a className="btn sm" href={`/research/${sessionId}`}>View results now</a> : null}
+          {phase === "done" && sessionId ? <a className="btn sm" href={`/discoveries?status=all&run=${sessionId}`}>View results now</a> : null}
         </div>
       )}
     </form>

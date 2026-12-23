@@ -27,12 +27,12 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
     from discoveries d left join sectors s on s.id = d.sector_id left join projects p on p.id = d.project_id where ${where} order by d.created_at desc, d.id desc limit 300`),
     db.execute(sql`select status, count(*)::int as n from discoveries d where ${f.run ? sql`d.research_session_id = ${f.run}` : sql`true`} group by status`),
     db.execute(sql`select r.id, r.title, r.created_at, count(d.id)::int as n from research_sessions r join discoveries d on d.research_session_id = r.id where r.kind = 'discovery' group by r.id order by r.created_at desc limit 40`),
-    f.run ? db.execute(sql`select r.id, r.title, r.created_at, count(d.id)::int as n, count(d.id) filter (where d.status = 'saved')::int as saved from research_sessions r left join discoveries d on d.research_session_id = r.id where r.id = ${f.run} group by r.id`) : Promise.resolve({ rows: [] }),
+    f.run ? db.execute(sql`select r.id, r.title, r.created_at, r.report, count(d.id)::int as n, count(d.id) filter (where d.status = 'saved')::int as saved from research_sessions r left join discoveries d on d.research_session_id = r.id where r.id = ${f.run} group by r.id`) : Promise.resolve({ rows: [] }),
   ]);
   const rows = rowsR.rows as any[];
   const counts = countsR.rows as { status: string; n: number }[];
   const runs = (runsR.rows as { id: string; title: string; created_at: string; n: number }[]).map((r) => ({ id: r.id, label: `${fmtDate(r.created_at, true)} · ${r.title} (${r.n})` }));
-  const run = runR.rows[0] as { id: string; title: string; created_at: string; n: number; saved: number } | undefined;
+  const run = runR.rows[0] as { id: string; title: string; created_at: string; report: string | null; n: number; saved: number } | undefined;
   const n = (s: string) => counts.find((c) => c.status === s)?.n ?? 0;
   const refs = await loadRefOptions(DISCOVERY_FIELDS);
   const provider = getSearchProvider();
@@ -55,6 +55,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
         <Link className="btn sm" href={`/discoveries${status !== "review" ? `?status=${status}` : ""}`}>Show all searches</Link>
       </> : null}
     </div>
+    {run?.report ? <details className="run-report"><summary>What this search did</summary><div className="pre small">{run.report}</div></details> : null}
     <form id="bulk" action={deleteDiscoveriesAction}><input type="hidden" name="_back" value={listUrl} /></form>
     <Card tight>{rows.length ? <><BulkBar formId="bulk" /><div className="list">{rows.map((d) => (
       <div key={d.id} className="li li-check">
@@ -64,9 +65,10 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
           <div className="ttl">{d.short_lead ? <span className="sl-badge" title={d.brief?.shortLeadReason ?? "Short lead time"}><i />Short lead</span> : null}{d.title} <Demo on={d.is_demo} /></div>
           {d.brief ? <div className="disc-facts">
             {d.brief.stage ? <span>{C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage)}{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</span> : null}
-            {d.brief.opening ? <span>Opening {d.brief.opening}</span> : null}
+            {d.brief.opening ? <span>Handover {d.brief.opening}</span> : null}
             {d.brief.value ? <span>{d.brief.value}</span> : null}
-            {d.brief.developer ? <span>{d.brief.developer}</span> : null}
+            {d.brief.developer ? <span>Developer: {d.brief.developer}</span> : null}
+            {d.brief.mainContractor ? <span>Contractor: {d.brief.mainContractor}</span> : null}
           </div> : null}
           <div className="meta">{C.label(C.DISCOVERY_KIND, d.kind)} · {d.source_name ?? "No source"} · {fmtDate(d.published_at) ?? "date unknown"}{d.location ? ` · ${d.location}` : ""}{d.sector ? ` · ${d.sector}` : ""}</div>
           {d.suggested ? <div className="small" style={{ marginTop: 3 }}>Suggested for: {d.suggested}</div> : null}

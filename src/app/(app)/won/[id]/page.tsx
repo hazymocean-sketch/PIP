@@ -8,7 +8,7 @@ import { addWonItem, addWonLog, addWonMilestone, deleteWonItem, deleteWonLog, de
 import { ITEM_ISSUES, LOG_KINDS, MILESTONE_KINDS, scopeTotals, upcomingItems, type Milestone, type TaskLite } from "@/lib/won";
 import { Badge, Card, Empty, Flash, PageHead, Tabs, fmtDate, fmtMoney } from "@/components/ui";
 
-export const metadata = { title: "Won project" };
+export const metadata = { title: "Live project" };
 const TABS = [{ key: "scope", label: "Scope of work" }, { key: "pm", label: "Project mgmt" }, { key: "account", label: "Account mgmt" }] as const;
 const today = () => new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10);
 const kindLabel = (list: readonly { value: string; label: string }[], v: string) => list.find((o) => o.value === v)?.label ?? v;
@@ -31,7 +31,7 @@ export default async function WonProjectPage({ params, searchParams }: { params:
   const upcoming = upcomingItems(milestones, tasks, now, 5);
 
   return (<>
-    <PageHead title={w.name} crumbs={[{ href: "/pipeline", label: "Pipeline" }]}
+    <PageHead title={w.name} crumbs={[{ href: "/won", label: "Live project management" }]}
       sub={<>Won {fmtDate(w.wonAt)}{contract != null ? <> · Contract {fmtMoney(contract, "AED")}</> : null}{w.deal ? <> · <Link className="link" href={`/opportunities/${w.deal.id}`}>Open the deal</Link></> : null}{w.projectId ? <> · <Link className="link" href={`/projects/${w.projectId}`}>Open the project</Link></> : null}</>}
       actions={<>{w.isDemo ? <Badge tone="demo">Demo</Badge> : null}</>} />
     <Flash sp={sp} />

@@ -1,5 +1,6 @@
 import type { FieldDef, RefKey } from "@/lib/fields";
 import { Hint } from "./client";
+import { TimeSelect } from "./time-select";
 
 type Opts = Partial<Record<RefKey, { value: string; label: string; group?: string }[]>>;
 
@@ -36,10 +37,12 @@ export function FormFields({ fields, values = {}, refs = {}, only }: { fields: F
               </select>); break;
           }
           case "checkbox": input = <label className="check"><input type="checkbox" id={id} name={f.name} defaultChecked={!!values[f.name]} /> {f.label}</label>; break;
+          case "datetime": input = (
+            <div className="dt"><input id={id} name={`${f.name}_d`} type="date" min="2000-01-01" max="9999-12-31" defaultValue={v.slice(0, 10)} required={f.required} /><TimeSelect name={`${f.name}_t`} value={v.slice(11, 16)} label={`${f.label}: time`} /></div>); break;
           default: {
-            const type = { url: "url", email: "email", int: "number", money: "text", date: "date", datetime: "datetime-local", text: "text" }[f.type] ?? "text";
+            const type = { url: "url", email: "email", int: "number", money: "text", date: "date", text: "text" }[f.type] ?? "text";
             input = <>
-              <input id={id} name={f.name} type={type} defaultValue={v} placeholder={f.placeholder} required={f.required} list={f.datalist ? `${id}-dl` : undefined} inputMode={f.type === "money" ? "decimal" : undefined} />
+              <input id={id} name={f.name} type={type} defaultValue={v} {...(f.type === "date" ? { min: "1900-01-01", max: "9999-12-31" } : {})} placeholder={f.placeholder} required={f.required} list={f.datalist ? `${id}-dl` : undefined} inputMode={f.type === "money" ? "decimal" : undefined} />
               {f.datalist ? <datalist id={`${id}-dl`}>{f.datalist.map((d) => <option key={d} value={d} />)}</datalist> : null}
             </>;
           }

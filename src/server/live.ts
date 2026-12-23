@@ -3,40 +3,124 @@ import { db } from "@/db";
 import * as S from "@/db/schema";
 import * as C from "@/lib/constants";
 import { normalizeName, normalizeUrl, sourceFromUrl, toIsoDate } from "@/lib/normalize";
-import { getAIProvider, getSearchProvider, type SearchResult } from "./ai/providers";
+import { getSearchProvider } from "./ai/providers";
+import { findFacts, isReal, parseFacts, type Facts } from "./facts";
+export { parseFacts };
 import { emitEvent, notify } from "./core";
 import { ensureWonProject } from "./won";
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const stageKey = (n: string) => n.toLowerCase().replace(/[^a-z]/g, "");
+const linkedVentures = (projectId: string) => db.select({ id: S.ventures.id, name: S.ventures.name }).from(S.projectVentures)
+  .innerJoin(S.ventures, eq(S.ventures.id, S.projectVentures.ventureId)).where(eq(S.projectVentures.projectId, projectId)).orderBy(S.ventures.sortOrder);
+const stagesOf = (ventureId: string) => db.select().from(S.pipelineStages).where(eq(S.pipelineStages.ventureId, ventureId)).orderBy(S.pipelineStages.sortOrder);
+
 /**
- * "Go live": you are now actively working this project.
- * Marks it live, opens one deal (opportunity) per linked venture in the CRM, and leaves research to `deepResearch`.
+ * "Pursue": you are now chasing this project. One project = one deal = one stage, whatever the number of ventures.
+ * The ventures are labels on the project (see `rehomeDeals`). A lost or paused deal is resumed instead of duplicated.
  */
 export async function goLive(projectId: string) {
   const [p] = await db.select().from(S.projects).where(eq(S.projects.id, projectId));
   if (!p) throw new Error("Project not found");
-  await db.update(S.projects).set({
-    isLive: true, liveSince: p.liveSince ?? new Date(),
-    status: ["won", "lost", "cancelled"].includes(p.status) ? p.status : "active_opportunity", updatedAt: new Date(),
-  }).where(eq(S.projects.id, projectId));
+  const deals = await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, projectId)).orderBy(S.opportunities.createdAt);
+  const open = deals.filter((d) => !["won", "lost"].includes(d.commercialStatus));
+  if (!open.length && deals.some((d) => d.commercialStatus === "won")) return { created: 0 }; // already won (Live)
 
-  const links = await db.select({ ventureId: S.projectVentures.ventureId, name: S.ventures.name }).from(S.projectVentures)
-    .innerJoin(S.ventures, eq(S.ventures.id, S.projectVentures.ventureId)).where(eq(S.projectVentures.projectId, projectId));
-  // Resume deals that were put on hold when the project went off air
+  await db.update(S.projects).set({ isLive: true, liveSince: p.liveSince ?? new Date(), status: "active_opportunity", updatedAt: new Date() }).where(eq(S.projects.id, projectId));
   await db.update(S.opportunities).set({ commercialStatus: "open", updatedAt: new Date() }).where(and(eq(S.opportunities.projectId, projectId), eq(S.opportunities.commercialStatus, "on_hold")));
-  const open = await db.select().from(S.opportunities).where(and(eq(S.opportunities.projectId, projectId), notInArray(S.opportunities.commercialStatus, ["won", "lost"])));
-  const created: string[] = [];
-  const targets: { ventureId: string | null; name: string | null }[] = links.length ? links : (open.length ? [] : [{ ventureId: null, name: null }]);
-  for (const v of targets) {
-    if (open.some((o) => o.ventureId === v.ventureId)) continue;
-    const [stage] = v.ventureId ? await db.select().from(S.pipelineStages).where(eq(S.pipelineStages.ventureId, v.ventureId)).orderBy(S.pipelineStages.sortOrder).limit(1) : [];
-    const [o] = await db.insert(S.opportunities).values({
-      title: v.name ? `${p.name} — ${v.name}` : p.name, projectId, ventureId: v.ventureId, stageId: stage?.id ?? null,
-      qualificationStatus: "qualified", commercialStatus: "open", nextAction: "Find decision-makers", isDemo: p.isDemo,
-    }).returning();
-    created.push(o.id);
-    await emitEvent("opportunity.created", "opportunity", o.id, { fromGoLive: projectId });
+  if (open.length) { await rehomeDeals(projectId); return { created: 0 }; }
+
+  const [v] = await linkedVentures(projectId);
+  const [first] = v ? await stagesOf(v.id) : [];
+  const lost = deals.at(-1);
+  if (lost) { // chase it again: same deal, back to the first stage
+    await reopenDeal(lost.id);
+    await db.update(S.opportunities).set({ ventureId: v?.id ?? null, stageId: first?.id ?? null }).where(eq(S.opportunities.id, lost.id));
+    return { created: 0 };
   }
-  return { created: created.length };
+  const [o] = await db.insert(S.opportunities).values({
+    title: p.name, projectId, ventureId: v?.id ?? null, stageId: first?.id ?? null, estimatedValue: p.estimatedValue,
+    qualificationStatus: "qualified", commercialStatus: "open", nextAction: "Find decision-makers", isDemo: p.isDemo,
+  }).returning();
+  await emitEvent("opportunity.created", "opportunity", o.id, { fromGoLive: projectId });
+  return { created: 1 };
+}
+
+/** After the ventures on a project change: make sure its deal hangs on one of them, at the same stage. */
+export async function rehomeDeals(projectId: string) {
+  const vs = await linkedVentures(projectId);
+  if (!vs.length) return;
+  for (const d of await db.select().from(S.opportunities).where(eq(S.opportunities.projectId, projectId))) {
+    if (d.ventureId && vs.some((v) => v.id === d.ventureId)) continue;
+    const [cur] = d.stageId ? await db.select().from(S.pipelineStages).where(eq(S.pipelineStages.id, d.stageId)) : [];
+    const next = await stagesOf(vs[0].id);
+    const same = cur && (next.find((s) => stageKey(s.name) === stageKey(cur.name)) ?? next.find((s) => s.isClosed === cur.isClosed && s.isWon === cur.isWon && s.sortOrder >= cur.sortOrder));
+    const target = same ?? (d.commercialStatus === "won" ? next.find((s) => s.isWon) : d.commercialStatus === "lost" ? next.find((s) => s.isClosed && !s.isWon) : next.find((s) => !s.isClosed));
+    await db.update(S.opportunities).set({ ventureId: vs[0].id, stageId: target?.id ?? null, updatedAt: new Date() }).where(eq(S.opportunities.id, d.id));
+  }
+}
+
+/** One expected value per project: saving it on the project or on its deal updates both. */
+export async function syncValue(projectId: string, value: string | null) {
+  if (value === null) return;
+  await db.update(S.projects).set({ estimatedValue: value }).where(eq(S.projects.id, projectId));
+  await db.update(S.opportunities).set({ estimatedValue: value }).where(and(eq(S.opportunities.projectId, projectId), sql`${S.opportunities.commercialStatus} <> 'lost'`));
+}
+
+/**
+ * Join a project's per-venture deals into one. Kept: the won deal, else the open one furthest along.
+ * Tasks, meetings, contacts, sources and history move across; what differed is written into the notes and a
+ * full copy of each joined deal goes to the audit log. Two deals that each have a Live project page are left alone.
+ */
+export async function mergeProjectDeals(projectId: string) {
+  const rows = (await db.execute(sql`select o.id, o.commercial_status as st, coalesce(s.sort_order, -1) as pos, exists (select 1 from won_projects w where w.opportunity_id = o.id) as has_won
+    from opportunities o left join pipeline_stages s on s.id = o.stage_id where o.project_id = ${projectId} order by o.created_at`)).rows as { id: string; st: string; pos: number; has_won: boolean }[];
+  if (rows.length < 2) return 0;
+  const rank = (r: (typeof rows)[number]) => (r.st === "won" ? 3000 : r.st === "lost" ? 0 : r.st === "on_hold" ? 1000 : 2000) + Number(r.pos);
+  const [keepRow, ...drops] = [...rows].sort((a, b) => rank(b) - rank(a));
+  const refs = (await db.execute(sql`select c.conrelid::regclass::text as tbl, a.attname as col from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey) where c.confrelid = 'opportunities'::regclass and c.contype = 'f'`)).rows as { tbl: string; col: string }[];
+  let keepHasWon = keepRow.has_won, merged = 0;
+  for (const d of drops) {
+    if (d.st === "won" || (d.has_won && keepHasWon)) continue;
+    await db.transaction(async (tx: Tx) => {
+      const [keep] = await tx.select().from(S.opportunities).where(eq(S.opportunities.id, keepRow.id));
+      const [drop] = await tx.select().from(S.opportunities).where(eq(S.opportunities.id, d.id));
+      const [v] = drop.ventureId ? await tx.select().from(S.ventures).where(eq(S.ventures.id, drop.ventureId)) : [];
+      const [st] = drop.stageId ? await tx.select().from(S.pipelineStages).where(eq(S.pipelineStages.id, drop.stageId)) : [];
+      for (const { tbl, col } of refs) {
+        const t = sql.raw(`"${tbl.replace(/"/g, "")}"`), c = sql.raw(`"${col.replace(/"/g, "")}"`);
+        if (tbl.replace(/"/g, "") === "opportunity_contacts") await tx.execute(sql`delete from opportunity_contacts x where x.opportunity_id = ${drop.id} and exists (select 1 from opportunity_contacts k where k.opportunity_id = ${keep.id} and k.contact_id = x.contact_id)`);
+        await tx.execute(sql`update ${t} set ${c} = ${keep.id} where ${c} = ${drop.id}`);
+      }
+      await tx.execute(sql`update agent_runs set target_id = ${keep.id} where target_type = 'opportunity' and target_id = ${drop.id}`);
+      for (const ven of [keep.ventureId, drop.ventureId]) if (ven) await tx.insert(S.projectVentures).values({ projectId, ventureId: ven }).onConflictDoNothing();
+      const fill: Record<string, unknown> = {};
+      for (const k of ["estimatedValue", "opportunityType", "scope", "decisionMakers", "nextAction", "followUpDate"] as const) if (keep[k] === null && drop[k] !== null) fill[k] = drop[k];
+      const was = [`Joined with the ${v?.name ?? "other"} deal on ${new Date().toISOString().slice(0, 10)}`, st ? `stage ${st.name}` : drop.commercialStatus, drop.estimatedValue ? `value AED ${Number(drop.estimatedValue).toLocaleString("en-US")}` : null,
+        drop.nextAction ? `next: ${drop.nextAction}` : null, drop.lostReason ? `lost: ${drop.lostReason}` : null].filter(Boolean).join(" · ");
+      await tx.update(S.opportunities).set({ ...fill, notes: [keep.notes, was, drop.notes].filter(Boolean).join("\n"), updatedAt: new Date() }).where(eq(S.opportunities.id, keep.id));
+      await tx.insert(S.auditLog).values({ action: "merge", entityType: "opportunities", entityId: drop.id, summary: `Joined “${drop.title}” into “${keep.title}”`, snapshot: drop as unknown as object });
+      await tx.delete(S.opportunities).where(eq(S.opportunities.id, drop.id));
+    });
+    keepHasWon ||= d.has_won; merged++;
+  }
+  if (merged) {
+    const [p] = await db.select().from(S.projects).where(eq(S.projects.id, projectId));
+    await db.update(S.opportunities).set({ title: p.name }).where(eq(S.opportunities.id, keepRow.id));
+    if (keepRow.st === "won") await db.update(S.projects).set({ isLive: false, status: "won" }).where(eq(S.projects.id, projectId));
+  }
+  return merged;
+}
+
+/** At-deploy upgrade: one deal per project everywhere, and copy a value across where only one side has it. */
+export async function upgradeDeals() {
+  const multi = (await db.execute(sql`select project_id as id from opportunities where project_id is not null group by 1 having count(*) > 1`)).rows as { id: string }[];
+  let merged = 0;
+  for (const m of multi) merged += await mergeProjectDeals(m.id);
+  await db.execute(sql`update opportunities o set estimated_value = p.estimated_value from projects p where p.id = o.project_id and o.estimated_value is null and p.estimated_value is not null and o.commercial_status <> 'lost'`);
+  await db.execute(sql`update projects p set estimated_value = o.estimated_value from opportunities o where o.project_id = p.id and p.estimated_value is null and o.estimated_value is not null and o.commercial_status <> 'lost'`);
+  return merged;
 }
 
 /** Switch "on air" off. Deals stay in the CRM (mark them won/lost there). */
@@ -47,7 +131,7 @@ export async function stopLive(projectId: string) {
     .where(and(eq(S.opportunities.projectId, projectId), notInArray(S.opportunities.commercialStatus, ["won", "lost", "on_hold"])));
 }
 
-/** Rule: a project with an open deal is live. Repairs any project that has open deals but isn't marked live. */
+/** Rule: a project with an open deal is being pursued. Repairs any project that has open deals but isn't marked live. */
 export async function syncLiveFlags() {
   const r = await db.execute(sql`update projects p set is_live = true, live_since = coalesce(p.live_since, now()),
       status = case when p.status in ('won','lost','cancelled') then p.status else 'active_opportunity' end, updated_at = now()
@@ -59,23 +143,8 @@ const ROLE_VALUES = new Set(C.PROJECT_ROLES.map((r) => r.value));
 const DEV = new Set(C.DEVELOPMENT_STAGE.map((r) => r.value));
 const PROC = new Set(C.PROCUREMENT_STAGE.map((r) => r.value));
 
-type Facts = {
-  developer?: string | null; main_contractor?: string | null;
-  others?: { name: string; role: string }[]; development_stage?: string | null; procurement_stage?: string | null;
-  expected_completion?: string | null;
-};
-
-/** Pull the first JSON object out of a model reply. */
-export function parseFacts(text: string): Facts | null {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]) as Facts; } catch { return null; }
-}
-
-const isReal = (v: unknown): v is string => typeof v === "string" && v.trim().length > 1 && !/^(unknown|n\/a|none|null|tbc|not (found|stated|mentioned)|-)$/i.test(v.trim());
-
 /**
- * Deep research for one project: targeted web searches → sources attached as evidence.
+ * Look up one project on the web: sources are attached as evidence.
  * With an AI model connected, it also reads the results and fills in only the facts that are still empty
  * (developer, main contractor, consultants & others, stage, expected completion). Everything stays "reported" until you verify it.
  */
@@ -89,19 +158,7 @@ export async function deepResearch(projectId: string) {
 
   try {
     const where = [p.city, p.country].filter(Boolean).join(" ");
-    const name = `"${p.name}"`;
-    const queries = [`${name} ${where} developer main contractor`, `${name} ${where} consultant architect interior design`, `${name} ${where} completion opening date construction`];
-    const seen = new Set<string>();
-    const results: SearchResult[] = [];
-    for (const q of queries) {
-      try {
-        for (const r of await search.search(q, { maxResults: 5 })) {
-          const key = normalizeUrl(r.url) ?? r.url;
-          if (!r.url || seen.has(key)) continue;
-          seen.add(key); results.push(r);
-        }
-      } catch { /* one failed query shouldn't stop the others */ }
-    }
+    const { results, facts, error, ai } = await findFacts({ name: p.name, where, deep: true });
 
     // Attach as evidence (skip URLs already on the project)
     const existing = new Set((await db.select({ u: S.sources.normalizedUrl }).from(S.sources).where(eq(S.sources.projectId, projectId))).map((x) => x.u));
@@ -111,31 +168,18 @@ export async function deepResearch(projectId: string) {
       if (nu && existing.has(nu)) continue;
       await db.insert(S.sources).values({
         url: r.url, normalizedUrl: nu, sourceName: r.sourceName ?? sourceFromUrl(r.url), title: r.title?.slice(0, 300) ?? null,
-        publishedAt: toIsoDate(r.publishedAt), extractedInfo: r.snippet?.slice(0, 1200) ?? null, supportsField: "Go Live research", infoStatus: "reported", projectId,
+        publishedAt: toIsoDate(r.publishedAt), extractedInfo: r.snippet?.slice(0, 1200) ?? null, supportsField: "Project details", infoStatus: "reported", projectId,
       });
       added++;
     }
 
-    // AI: read the snippets and fill empty facts
-    const ai = getAIProvider();
-    let filled = 0; let aiNote = "AI not connected — open the sources and fill in the facts.";
-    if (ai && results.length) {
-      try {
-        const reply = await ai.complete(
-          "You extract construction-project facts from search snippets. Use ONLY what the snippets state. If a fact is not stated, use null. Never guess. Reply with JSON only.",
-          `Project: ${p.name} (${where || "location unknown"})\n\nSnippets:\n${results.slice(0, 12).map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet ?? ""}`).join("\n\n")}\n\n` +
-          `Return {"developer": string|null, "main_contractor": string|null, "others": [{"name": string, "role": one of ${[...ROLE_VALUES].join("|")}}], ` +
-          `"development_stage": one of ${[...DEV].join("|")} or null, "procurement_stage": one of ${[...PROC].join("|")} or null, "expected_completion": string|null (e.g. "Q3 2027", "opening 2028")}`,
-          { maxTokens: 700 });
-        const f = parseFacts(reply);
-        if (f) filled = await applyFacts(p, f);
-        aiNote = f ? `AI filled ${filled} fact${filled === 1 ? "" : "s"} — marked reported until you verify.` : "AI reply could not be read.";
-      } catch (e) {
-        aiNote = `AI unavailable (${String((e as Error).message).slice(0, 80)}) — open the sources and fill in the facts.`;
-      }
-    }
+    // Fill only the facts that are still empty
+    let filled = 0;
+    if (facts) filled = await applyFacts(p, facts);
+    const aiNote = !ai ? "AI not connected — open the sources and fill in the facts." : facts ? `AI filled ${filled} fact${filled === 1 ? "" : "s"} — marked reported until you verify.`
+      : results.length ? `AI unavailable (${error ?? "no reply"}) — open the sources and fill in the facts.` : "";
     const note = `${added} new source${added === 1 ? "" : "s"} attached from ${results.length} result${results.length === 1 ? "" : "s"}. ${aiNote}`;
-    await notify(`Research ready: ${p.name}`, note, "success", `/projects/${projectId}`);
+    await notify(`Details checked: ${p.name}`, note, "success", `/projects/${projectId}`);
     return finish(projectId, "done", note, { added, filled });
   } catch (e) {
     return finish(projectId, "failed", `Research failed: ${String((e as Error).message).slice(0, 160)}`);
@@ -150,8 +194,8 @@ async function finish(projectId: string, status: "done" | "failed", note: string
 async function linkCompany(projectId: string, name: string, role: string) {
   const n = name.trim().slice(0, 200);
   let [c] = await db.select().from(S.companies).where(eq(S.companies.normalizedName, normalizeName(n)));
-  if (!c) [c] = await db.insert(S.companies).values({ name: n, normalizedName: normalizeName(n), category: role, verificationStatus: "unverified", notes: "Found by Go Live research — verify." }).returning();
-  const r = await db.insert(S.projectCompanies).values({ projectId, companyId: c.id, role, notes: "reported · Go Live research" }).onConflictDoNothing().returning();
+  if (!c) [c] = await db.insert(S.companies).values({ name: n, normalizedName: normalizeName(n), category: role, verificationStatus: "unverified", notes: "Found by PIP on the web — verify." }).returning();
+  const r = await db.insert(S.projectCompanies).values({ projectId, companyId: c.id, role, notes: "reported · found by PIP" }).onConflictDoNothing().returning();
   return r.length;
 }
 

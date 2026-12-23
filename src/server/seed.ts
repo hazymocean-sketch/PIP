@@ -63,35 +63,34 @@ export const SCORING_SEED = [
 ] as const;
 
 /**
- * Weekly discovery: every sector runs early Friday morning (Dubai), one per hour so each run stays within the
- * time limit; review over the weekend. Each run = 9 searches + AI pick of the best 5 (short-lead first).
+ * Weekly discovery: every sector is due Friday 08:00 (Dubai). They run two at a time so each check stays within the
+ * time limit. Each run = 9 searches + AI pick of the best 5 (short-lead first) + a look-up of each find's details.
  */
+const FRIDAY_AT = "08:00";
 const FRIDAY_SECTORS = [
-  ["hotels-resorts", "Hotels & resorts", "00:30"],
-  ["residential", "Residential (villas, apartments, branded residences)", "01:30"],
-  ["office-commercial", "Office & commercial", "02:30"],
-  ["fnb-retail-leisure", "F&B, retail & leisure", "03:30"],
-  ["education-institutional", "Education & institutional", "04:30"],
-  ["healthcare", "Healthcare", "05:30"],
-  ["government-cultural", "Government, cultural & religious (mosques, museums)", "06:30"],
+  ["hotels-resorts", "Hotels & resorts"],
+  ["residential", "Residential (villas, apartments, branded residences)"],
+  ["office-commercial", "Office & commercial"],
+  ["fnb-retail-leisure", "F&B, retail & leisure"],
+  ["education-institutional", "Education & institutional"],
+  ["healthcare", "Healthcare"],
+  ["government-cultural", "Government, cultural & religious (mosques, museums)"],
 ] as const;
-const SCHEDULED_TEMPLATES = FRIDAY_SECTORS.map(([slug, label, at]) => ({
+const SCHEDULED_TEMPLATES = FRIDAY_SECTORS.map(([slug, label]) => ({
   name: `Weekly discovery — ${label}`,
-  description: `Every Friday at ${at} (Dubai): searches ${label.toLowerCase()} projects across the UAE and keeps the best 5 for your weekend review — 2–3 short-lead projects first.`,
-  triggerType: "schedule", schedule: { every: "week" as const, weekday: 5, at }, mode: "automate", enabled: true,
+  description: `Every Friday from ${FRIDAY_AT} (Dubai): searches ${label.toLowerCase()} projects across the UAE and keeps the best 5 for your weekend review — 2–3 short-lead projects first.`,
+  triggerType: "schedule", schedule: { every: "week" as const, weekday: 5, at: FRIDAY_AT }, mode: "automate", enabled: true,
   steps: [{ type: "run_discovery" as const, config: { location: "UAE", template: slug, keep: 5 } },
           { type: "run_agent" as const, config: { agentKey: "business_development", instruction: "Route new discoveries" } }],
 }));
-SCHEDULED_TEMPLATES.push({
-  name: "Daily morning news — 3 must-reads",
-  description: "Every morning at 06:30 (Dubai): reads fresh UAE news and keeps just 3 items worth reading — urgent project news, an exhibition worth attending this week, or a sales launch.",
-  triggerType: "schedule", schedule: { every: "day" as const, at: "06:30" } as any, mode: "automate", enabled: true,
-  steps: [{ type: "run_news" as any, config: {} } as any],
-});
-/** Older schedules replaced by the Friday plan (switched off, not deleted). */
-const RETIRED_SCHEDULES = ["Daily discovery — hotels & resorts (UAE)", "Weekly discovery — Ras Al Khaimah & Abu Dhabi"];
+/** Switched off, not deleted: older schedules, and the morning news (hidden for now — see News in the code). */
+const RETIRED_SCHEDULES = ["Daily discovery — hotels & resorts (UAE)", "Weekly discovery — Ras Al Khaimah & Abu Dhabi", "Daily morning news — 3 must-reads"];
 
 const LEGACY_RESEARCH_INSTRUCTIONS = "For a project: assess gaps, open a structured research session, run targeted searches, propose a Lusha decision-maker search for the stakeholder companies (needs approval — uses credits), and create research tasks for each unresolved question.";
+
+/** Equal ignoring key order (Postgres re-orders JSON keys, which made every deploy look like a schedule change). */
+const canon = (v: any): any => Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
+const same = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
 export async function seedBase() {
   for (const [i, v] of VENTURE_SEED.entries()) {
@@ -117,7 +116,8 @@ export async function seedBase() {
     await db.insert(agents).values({ ...a, sortOrder: i }).onConflictDoNothing();
   }
   // Upgrade: every CRM deal must belong to a project (older deals created without one)
-  { const { syncOrphanDeals, syncLiveFlags } = await import("./live"); await syncOrphanDeals(); await syncLiveFlags(); }
+  { const { syncOrphanDeals, syncLiveFlags, upgradeDeals } = await import("./live"); await syncOrphanDeals(); await syncLiveFlags();
+    const joined = await upgradeDeals(); if (joined) console.log(`✓ joined ${joined} per-venture deal(s): one deal per project`); }
 
   // Upgrade: Lusha is pipeline/execution only — remove it from the Research agent (intelligence layer).
   const [research] = await db.select().from(agents).where(eq(agents.key, "research"));
@@ -128,7 +128,7 @@ export async function seedBase() {
   for (const t of SCHEDULED_TEMPLATES) {
     const [exists] = await db.select().from(workflows).where(eq(workflows.name, t.name));
     if (!exists) await db.insert(workflows).values({ ...t, nextRunAt: nextScheduledRun(t.schedule) });
-    else if (JSON.stringify(exists.schedule) !== JSON.stringify(t.schedule) || JSON.stringify(exists.steps) !== JSON.stringify(t.steps)) {
+    else if (!same(exists.schedule, t.schedule) || !same(exists.steps, t.steps)) {
       // Move existing sector schedules onto the Friday plan
       await db.update(workflows).set({ schedule: t.schedule, steps: t.steps, description: t.description, nextRunAt: nextScheduledRun(t.schedule), updatedAt: new Date() }).where(eq(workflows.id, exists.id));
     }

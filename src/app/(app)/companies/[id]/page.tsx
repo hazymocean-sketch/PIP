@@ -5,11 +5,9 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as S from "@/db/schema";
 import * as C from "@/lib/constants";
-import { createResearchSession } from "@/server/actions";
 import { ActivitiesPanel, SourcesPanel, TasksPanel } from "@/components/panels";
 import { linkedinCompanySearch } from "@/server/lusha";
 import { Card, Demo, Empty, Flash, PageHead, StatusBadge, Val } from "@/components/ui";
-import { Submit } from "@/components/client";
 import { Icon } from "@/components/icons";
 
 export default async function CompanyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -22,7 +20,7 @@ export default async function CompanyPage({ params, searchParams }: { params: Pr
   const back = `/companies/${id}`;
   return (<>
     <PageHead title={<>{c.name} <Demo on={c.isDemo} /></>} crumbs={[{ href: "/companies", label: "Companies" }]} sub={<span className="row"><span>{C.label(C.COMPANY_CATEGORY, c.category)}</span><StatusBadge value={c.verificationStatus} opts={C.VERIFICATION} /></span>}
-      actions={<><form action={createResearchSession}><input type="hidden" name="kind" value="company" /><input type="hidden" name="companyId" value={id} /><Submit className="btn">Research company</Submit></form><Link className="btn primary" href={`/companies/${id}/edit`}><Icon name="edit" />Edit</Link></>} />
+      actions={<><Link className="btn primary" href={`/companies/${id}/edit`}><Icon name="edit" />Edit</Link></>} />
     <Flash sp={sp} />
     <div className="split"><div className="stack">
       <Card title="Profile"><dl className="kv">

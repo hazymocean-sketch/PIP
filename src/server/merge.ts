@@ -49,8 +49,10 @@ export async function mergeProjects(keepId: string, dropId: string) {
   });
   await audit("merge", "projects", dropId, `Merged “${drop.name}” into “${keep.name}”`, drop as unknown as Record<string, unknown>);
 
-  // If it's live, make sure every venture now has a deal
+  // One project, one deal
+  const { goLive, mergeProjectDeals } = await import("./live");
+  await mergeProjectDeals(keepId);
   const [after] = await db.select().from(S.projects).where(eq(S.projects.id, keepId));
-  if (after.isLive) { const { goLive } = await import("./live"); await goLive(keepId); }
+  if (after.isLive) await goLive(keepId);
   return after;
 }

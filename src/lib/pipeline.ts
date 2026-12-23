@@ -1,6 +1,6 @@
 /** Pipeline columns for a deal: the venture's stages, or a simple status track. */
 export type Stage = { id: string; ventureId: string; name: string; sortOrder: number; isClosed: boolean; isWon: boolean };
-export type Deal = { id: string; title: string; venture_id: string | null; venture?: string | null; stage_id: string | null; commercial_status: string; lost_reason?: string | null; estimated_value?: string | null; next_action?: string | null; follow_up_date?: string | null; project_id?: string | null; project?: string | null; is_demo?: boolean };
+export type Deal = { id: string; title: string; venture_id: string | null; venture?: string | null; /** Every venture on the project, "Calibro / MOOG". */ ventures?: string | null; stage_id: string | null; commercial_status: string; lost_reason?: string | null; estimated_value?: string | null; next_action?: string | null; follow_up_date?: string | null; project_id?: string | null; project?: string | null; is_demo?: boolean };
 
 export type Col = { key: string; target: string; label: string; won?: boolean; lost?: boolean };
 

@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as S from "@/db/schema";
 import * as C from "@/lib/constants";
-import { deleteDiscoveryAndNext, linkDiscovery, promoteDiscovery, setDiscoveryStatus } from "@/server/actions";
+import { deleteDiscoveryAndNext, fillDiscoveryAction, linkDiscovery, promoteDiscovery, setDiscoveryStatus } from "@/server/actions";
 import { filterQs, neighbours, parseFilter } from "@/server/discovery-list";
 import { ConfirmButton, KeyNav } from "@/components/discovery-client";
 import { Icon } from "@/components/icons";
@@ -15,6 +15,7 @@ import { AgentButton, SourcesPanel } from "@/components/panels";
 import { Badge, Card, Demo, Empty, Flash, InfoBadge, PageHead, StatusBadge, Val, fmtDate, Sim } from "@/components/ui";
 import { Submit } from "@/components/client";
 
+export const maxDuration = 60;
 export default async function DiscoveryPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const { id } = await params; if (!isUuid(id)) notFound(); const sp = await searchParams;
   const [d] = await db.select().from(S.discoveries).where(eq(S.discoveries.id, id));
@@ -43,6 +44,7 @@ export default async function DiscoveryPage({ params, searchParams }: { params: 
           <span className="pos">{nb.in_list ? `${nb.pos} / ${nb.total}` : `— / ${nb.total}`}</span>
           <Link className="btn sm" href={nextUrl ?? "#"} aria-disabled={!nextUrl} aria-label="Next discovery" title="Next (→)"><Icon name="arrow" /></Link>
         </nav>
+        {d.brief && d.status !== "saved" && !(d.brief.developer && d.brief.mainContractor && d.brief.opening) ? <form action={fillDiscoveryAction.bind(null, id)}><input type="hidden" name="_back" value={back} /><Submit className="btn" pendingText="Looking it up…">Find missing details</Submit></form> : null}
         <AgentButton agentKey="business_development" label="Suggest ventures" instruction="Route new discoveries" back={back} />
       </div>} />
     <KeyNav prev={prevUrl} next={nextUrl} />

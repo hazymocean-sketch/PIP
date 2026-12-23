@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import "./globals.css";
 
 export const metadata: Metadata = { title: { default: "PIP", template: "%s · PIP" }, description: "Projects Intelligence Portal", robots: { index: false, follow: false } };
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0B0B0A" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#050507" };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const theme = (await cookies()).get("pip_theme")?.value === "light" ? "light" : "dark";

@@ -7,7 +7,7 @@ import { getSearchProvider } from "@/server/ai/providers";
 import { goLive, stopLive } from "@/server/live";
 import { isUuid } from "@/lib/normalize";
 
-/** Toggle "on air" for a project. Going live opens deals in the CRM and marks research as starting. */
+/** Pursue on/off for a project. On: one deal in the CRM, and the web look-up is marked as starting. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await currentUser())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
