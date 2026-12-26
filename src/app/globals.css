@@ -917,3 +917,4 @@ background:linear-gradient(145deg,rgba(255,255,255,.62),rgba(255,255,255,.14) 22
 @media (max-width:760px){[data-theme="dark"] .sidebar{background:#141417!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
 /* Stage names stay on whole words on an iPad */
 .stg .l { overflow-wrap: normal; } @media (min-width: 901px) and (max-width: 1320px) { .strip { gap: 5px; } .stg, .strip details > summary { padding: 11px 9px; } .stg .l { font-size: 11.5px; letter-spacing: -.01em; } }
+.weak-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 14px; color: var(--text-2); font-size: 13px; }

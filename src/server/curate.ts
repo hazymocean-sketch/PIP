@@ -8,10 +8,15 @@ import { emitEvent } from "./core";
 
 /**
  * AI pick for discovery runs: every search result is read by the AI, only real UAE projects survive,
- * projects already in Discover or Projects are skipped, and the best N are kept — short-lead ones first
- * (construction past 50%, or opening within ~3 months of the discovery date).
+ * projects already in Discover or Projects are skipped, and the most promising are then looked up by name and judged
+ * on their own pages. Only finds that pass every check in `rejectReason` are kept: up to N, short-lead ones first,
+ * and none at all when nothing is good enough.
  */
 
+/** A find must score at least this (0–100) after it has been looked up. */
+export const MIN_SCORE = 60;
+/** How many extra candidates are looked up beyond the number we keep. */
+const SPARE = 3;
 export const KEEP_SCHEDULED = 5;
 export const KEEP_MANUAL = 10;
 export const SHORT_LEAD_MAX = 3;
@@ -49,6 +54,7 @@ type AiItem = {
   i: number; is_project: boolean; in_uae?: boolean; project_name?: string | null; location?: string | null; summary?: string | null; why?: string | null;
   value?: string | null; stage?: string | null; construction_pct?: number | null; opening?: string | null; opening_iso?: string | null;
   developer?: string | null; main_contractor?: string | null; others?: { name: string; role: string }[]; entry_points?: { venture: string; how: string }[]; score?: number;
+  project_type?: string | null; interior_scope?: boolean;
 };
 
 const STAGES = ["announced", "planning", "approved", "tendering", "under_construction", "fit_out", "completed", "refurbishment", "unknown"];
@@ -60,6 +66,25 @@ export function parseItems(text: string): AiItem[] {
 }
 
 const real = (v: unknown): v is string => typeof v === "string" && v.trim().length > 1 && !/^(unknown|n\/a|none|null|not (stated|mentioned|found))$/i.test(v.trim());
+
+const GAPS = /\b(no|not|without|lacks?|missing|unclear|unknown|unspecified|limited)\b[^.]{0,60}\b(information|details?|mention(ed)?|available|specified|stated|disclosed|provided|scope|handover|project type|interiors?|furniture)\b/i;
+/** Why a find is not worth showing, or null when it passes. */
+export function rejectReason(c: Pick<AiItem, "project_type" | "interior_scope" | "stage" | "opening" | "why" | "entry_points" | "score">): string | null {
+  if (!real(c.project_type)) return "type of project unknown";
+  if (c.interior_scope !== true) return "nothing to furnish or finish";
+  if (c.stage === "completed") return "already completed";
+  if (!real(c.opening) && (!c.stage || c.stage === "unknown")) return "no stage or handover date found";
+  if (!(c.entry_points ?? []).some((e) => e && real(e.venture) && real(e.how))) return "no venture has something to sell";
+  if (!real(c.why) || GAPS.test(c.why)) return "no real reason to pursue";
+  if ((typeof c.score === "number" ? c.score : 0) < MIN_SCORE) return "weak lead";
+  return null;
+}
+
+const FIT_RULES = `"project_type": what is being built (e.g. "5-star hotel", "office tower", "restaurant") or null, ` +
+  `"interior_scope": true only if it has indoor spaces people will use that still need furniture, FF&E, interior design, branding or special finishes (false for roads, bridges, utilities, parking, land sales, masterplans without a named building, industrial works, and buildings already finished or furnished), ` +
+  `"why": 1–2 sentences giving the concrete reason this is a lead for us now (building type, size, stage, timing, who to approach); null if there is no concrete reason — never write about information that is missing, ` +
+  `"entry_points": [{"venture": one of our venture names, "how": what exactly it could supply here, one short line}] only for ventures that genuinely fit, else [], ` +
+  `"score": 0–100 (80+ = right building, right timing, known companies; 60–79 = clearly needs our services and timing is known; below 60 = vague, too early, too late or little for us to sell)`;
 
 /** Pick the best discoveries from the staged results of a run. Returns counts for the run report. */
 export async function pickDiscoveries(sessionId: string) {
@@ -74,7 +99,7 @@ export async function pickDiscoveries(sessionId: string) {
   for (const c of session.candidates.items) { const k = normalizeUrl(c.url) ?? c.url; if (!seen.has(k)) { seen.add(k); items.push(c); } }
   const known = items.length ? new Set((await db.execute(sql`select normalized_url from discoveries where normalized_url in (${sql.join([...seen].map((u) => sql`${u}`), sql`, `)})`)).rows.map((r: any) => r.normalized_url)) : new Set();
   const fresh = items.filter((c) => !known.has(normalizeUrl(c.url) ?? c.url)).slice(0, 48);
-  const stats = { results: items.length, alreadySeenUrls: items.length - fresh.length, notProjects: 0, outsideUae: 0, alreadyKnown: 0, kept: 0, shortLead: 0, detailed: 0, aiError: null as string | null };
+  const stats = { results: items.length, alreadySeenUrls: items.length - fresh.length, notProjects: 0, outsideUae: 0, alreadyKnown: 0, kept: 0, shortLead: 0, lookedUp: 0, detailed: 0, rejected: {} as Record<string, number>, aiError: null as string | null };
   if (!ai || !fresh.length) return { ...stats, aiError: ai ? null : "AI not connected" };
 
   const ventures = await db.select().from(S.ventures).where(eq(S.ventures.active, true)).orderBy(S.ventures.sortOrder);
@@ -93,11 +118,11 @@ export async function pickDiscoveries(sessionId: string) {
         `Sector being searched: ${sector?.name ?? "any"}.\nOur ventures and what they sell:\n${ventureText}\n\nResults:\n` +
         batch.map((r, k) => `[${start + k}] ${r.title}\nURL: ${r.url}\nDate: ${r.publishedAt ?? "unknown"}\n${(r.snippet ?? "").slice(0, 700)}`).join("\n\n") +
         `\n\nFor EVERY result return one object: {"i": index, "is_project": true only if it is about one specific named building/development project (not a market report, list or company news), ` +
-        `"in_uae": boolean, "project_name": short name, "location": emirate/area or null, "summary": 1–2 sentences on what it is, "why": 1–2 sentences on why it's worth pursuing for our ventures, ` +
+        `"in_uae": boolean, "project_name": short name, "location": emirate/area or null, "summary": 1–2 sentences on what it is, ` +
         `"value": contract/project value as stated or null, "stage": one of ${STAGES.join("|")}, "construction_pct": number if a completion % is stated else null, ` +
         `"opening": opening/handover/completion date as written or null, "opening_iso": that date as YYYY-MM (or YYYY-MM-DD) if it can be read exactly, else null, ` +
         `"developer": string|null, "main_contractor": string|null, "others": [{"name","role"}] (consultant, architect, interior designer, operator, fit-out contractor…), ` +
-        `"entry_points": [{"venture": one of our venture names, "how": one short line}] only for ventures that genuinely fit, "score": 0–100 how good a lead this is for us}.`,
+        `${FIT_RULES}}.`,
         { maxTokens: 6000 });
       for (const it of parseItems(reply)) { const src = fresh[it.i]; if (src && typeof it.i === "number") all.push({ ...it, src }); }
     } catch (e) { stats.aiError = String((e as Error).message).slice(0, 160); }
@@ -123,17 +148,44 @@ export async function pickDiscoveries(sessionId: string) {
     candidates.push(it);
   }
 
-  // Up to 3 short-lead first, then the best of the rest
   const score = (x: { score?: number }) => (typeof x.score === "number" ? x.score : 0);
-  const short = candidates.filter((c) => c.sl.yes).sort((a, b) => score(b) - score(a)).slice(0, SHORT_LEAD_MAX);
-  const rest = candidates.filter((c) => !short.includes(c)).sort((a, b) => score(b) - score(a)).slice(0, Math.max(0, keep - short.length));
-  const chosen = [...short, ...rest].slice(0, keep);
+  const reject = (why: string) => { stats.rejected[why] = (stats.rejected[why] ?? 0) + 1; };
+  // First cut on the article alone: drop what clearly has nothing for us, then look up the most promising by name
+  const hopeful = candidates.filter((c) => { const no = c.interior_scope === false ? "nothing to furnish or finish" : c.stage === "completed" ? "already completed" : null; if (no) reject(no); return !no; })
+    .sort((a, b) => Number(b.sl.yes) - Number(a.sl.yes) || score(b) - score(a));
+  const firstShort = hopeful.filter((c) => c.sl.yes).slice(0, SHORT_LEAD_MAX + 1);
+  const shortlist = [...firstShort, ...hopeful.filter((c) => !firstShort.includes(c)).sort((a, b) => score(b) - score(a))].slice(0, keep + SPARE);
+  const { findFacts } = await import("./facts");
+  await Promise.all(shortlist.map(async (c) => {
+    const r = await findFacts({ name: c.project_name!, where: c.location ?? session.location, context: `${c.src.title}\n${(c.src.snippet ?? "").slice(0, 1500)}`,
+      judge: `"opening_iso": the handover/opening date as YYYY-MM if exact else null, "construction_pct": number if stated else null, ${FIT_RULES}`,
+      about: `You also judge whether this is a real lead for our ventures. Be strict: most projects are not.\nToday is ${today.toISOString().slice(0, 10)}.\nOur ventures and what they sell:\n${ventureText}` }).catch(() => null);
+    if (!r?.facts || !r.verdict) return; // could not be looked up: judged on its article alone, by the same checks
+    stats.lookedUp++;
+    const f = r.facts, v = r.verdict as AiItem; let n = 0;
+    if (!real(c.developer) && f.developer) { c.developer = f.developer; n++; }
+    if (!real(c.main_contractor) && f.main_contractor) { c.main_contractor = f.main_contractor; n++; }
+    if (!real(c.opening) && f.expected_completion) { c.opening = f.expected_completion; if (typeof v.opening_iso === "string") c.opening_iso = v.opening_iso; n++; }
+    if (f.development_stage && STAGES.includes(f.development_stage) && f.development_stage !== "unknown") c.stage = f.development_stage;
+    if (typeof c.construction_pct !== "number" && typeof v.construction_pct === "number") c.construction_pct = v.construction_pct;
+    const have = new Set((c.others ?? []).map((o) => normalizeName(o?.name ?? "")));
+    c.others = [...(c.others ?? []), ...(f.others ?? []).filter((o) => !have.has(normalizeName(o.name)))];
+    c.project_type = v.project_type ?? c.project_type; c.interior_scope = v.interior_scope; c.why = v.why; c.entry_points = Array.isArray(v.entry_points) ? v.entry_points : []; c.score = v.score;
+    c.sl = isShortLead(c.construction_pct ?? null, c.opening_iso ?? null, today);
+    const urls = new Set([c.src.url, ...c.extra.map((x) => x.url)]);
+    c.extra.push(...r.results.filter((x) => !urls.has(x.url)).slice(0, 4).map((x) => ({ url: x.url, title: x.title })));
+    if (n) stats.detailed++;
+  }));
+
+  // Only what passes every check: up to 3 short-lead first, then the best of the rest. Never padded to reach the number.
+  const good = shortlist.filter((c) => { const no = rejectReason(c); if (no) reject(no); return !no; }).sort((a, b) => score(b) - score(a));
+  const short = good.filter((c) => c.sl.yes).slice(0, SHORT_LEAD_MAX);
+  const chosen = [...short, ...good.filter((c) => !short.includes(c))].slice(0, keep);
 
   const ventureByName = new Map(ventures.flatMap((v) => [[normalizeName(v.name), v.id], [normalizeName(v.name.replace(/\s*\(.*\)\s*$/, "")), v.id]] as [string, string][]));
-  const saved: { id: string; brief: DiscoveryBrief; location: string | null }[] = [];
   for (const c of chosen) {
     const brief: DiscoveryBrief = {
-      projectName: c.project_name!, headline: c.src.title, summary: c.summary ?? null, why: c.why ?? null, value: real(c.value) ? c.value : null,
+      projectName: c.project_name!, projectType: real(c.project_type) ? c.project_type : null, headline: c.src.title, summary: c.summary ?? null, why: c.why ?? null, value: real(c.value) ? c.value : null,
       stage: c.stage && STAGES.includes(c.stage) ? c.stage : null, constructionPct: typeof c.construction_pct === "number" ? c.construction_pct : null,
       opening: real(c.opening) ? c.opening : null, openingIso: c.opening_iso ?? null, shortLeadReason: c.sl.reason,
       developer: real(c.developer) ? c.developer : null, mainContractor: real(c.main_contractor) ? c.main_contractor : null,
@@ -150,12 +202,8 @@ export async function pickDiscoveries(sessionId: string) {
       suggestedVentureIds: ventureIds.length ? ventureIds : null,
     }).returning();
     await emitEvent("discovery.created", "discovery", d.id, { shortLead: c.sl.yes });
-    saved.push({ id: d.id, brief, location: d.location });
     stats.kept++; if (c.sl.yes) stats.shortLead++;
   }
-  // Second pass: look each find up by name to fill in developer, contractor and handover date
-  const done = await Promise.all(saved.map((x) => fillDiscovery(x).catch(() => 0)));
-  stats.detailed = done.filter(Boolean).length;
   return stats;
 }
 
@@ -181,10 +229,13 @@ export async function fillDiscovery(d: { id: string; brief: DiscoveryBrief; loca
 
 export function pickReport(st: NonNullable<Awaited<ReturnType<typeof pickDiscoveries>>>, keep: number) {
   const lines = [
-    `Kept ${st.kept} of ${st.results} search result(s) — ${st.shortLead} short lead time (target 2–3), best ${keep} per run.`,
+    `Kept ${st.kept} of ${st.results} search result(s) — ${st.shortLead} short lead time (target 2–3), at most ${keep} per run.`,
     `Skipped: ${st.alreadySeenUrls} already seen, ${st.notProjects} not a specific project, ${st.outsideUae} outside the UAE, ${st.alreadyKnown} already in Discover/Projects.`,
   ];
-  if (st.kept) lines.push(`Looked up developer, contractor and handover date by name: details added to ${st.detailed} of ${st.kept}.`);
+  if (st.lookedUp) lines.push(`Looked up ${st.lookedUp} promising project(s) by name; details added to ${st.detailed}.`);
+  const no = Object.entries(st.rejected);
+  if (no.length) lines.push(`Turned down: ${no.map(([k, n]) => `${n} ${k}`).join(", ")}.`);
+  if (!st.kept && !st.aiError) lines.push("Nothing in this run was good enough to show you.");
   if (st.shortLead < 2 && st.kept) lines.push(`Only ${st.shortLead} short-lead project(s) found in this run's results — none were invented to fill the target.`);
   if (st.aiError) lines.push(`AI issue: ${st.aiError}`);
   return lines.join("\n");

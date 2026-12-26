@@ -278,7 +278,7 @@ export const researchSessions = pgTable("research_sessions", {
 });
 
 export type DiscoveryBrief = {
-  projectName: string; headline?: string; summary?: string | null; why?: string | null; value?: string | null;
+  projectName: string; projectType?: string | null; headline?: string; summary?: string | null; why?: string | null; value?: string | null;
   stage?: string | null; constructionPct?: number | null; opening?: string | null; openingIso?: string | null; shortLeadReason?: string | null;
   developer?: string | null; mainContractor?: string | null; others?: { name: string; role: string }[];
   entryPoints?: { venture: string; how: string }[]; sources?: { url: string; title?: string | null }[];

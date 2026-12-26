@@ -342,6 +342,15 @@ export async function deleteSearchRunAction(sessionId: string, fd: FormData) {
   redirect(withFlash("/discoveries", "ok", `Deleted ${n} discover${n === 1 ? "y" : "ies"} from that search (saved ones are kept)`));
 }
 
+/** Move the weak AI finds that are still waiting for review to Rejected (they can be reopened there). */
+export async function rejectWeakAction(fd: FormData) {
+  await requireAdmin();
+  const { weakSql } = await import("./weak");
+  const r = await db.execute(sql`update discoveries d set status = 'rejected', rejection_reason = 'Weak find: no clear scope, timing or reason to pursue', updated_at = now() where ${weakSql} returning d.id`);
+  revalidatePath("/discoveries");
+  redirect(withFlash(discBack(fd), "ok", `${r.rows.length} weak find${r.rows.length === 1 ? "" : "s"} moved to Rejected`));
+}
+
 /** Look one find up by name to fill in developer, contractor and handover date. */
 export async function fillDiscoveryAction(id: string, fd: FormData) {
   await requireAdmin();

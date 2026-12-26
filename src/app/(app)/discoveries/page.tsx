@@ -3,12 +3,13 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as C from "@/lib/constants";
 import { DISCOVERY_FIELDS } from "@/lib/fields";
-import { deleteDiscoveriesAction, deleteSearchRunAction } from "@/server/actions";
+import { deleteDiscoveriesAction, deleteSearchRunAction, rejectWeakAction } from "@/server/actions";
 import { filterQs, filterWhere, parseFilter } from "@/server/discovery-list";
 import { BulkBar, ConfirmButton, RunPicker } from "@/components/discovery-client";
 import { Icon } from "@/components/icons";
 import { DiscoveryRunner } from "@/components/discovery-runner";
 import { loadRefOptions } from "@/server/entities";
+import { weakSql } from "@/server/weak";
 import { getSearchProvider } from "@/server/ai/providers";
 import { FormFields } from "@/components/fields";
 import { Submit } from "@/components/client";
@@ -35,6 +36,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
   const run = runR.rows[0] as { id: string; title: string; created_at: string; report: string | null; n: number; saved: number } | undefined;
   const n = (s: string) => counts.find((c) => c.status === s)?.n ?? 0;
   const refs = await loadRefOptions(DISCOVERY_FIELDS);
+  const weak = status === "review" ? Number((await db.execute(sql`select count(*)::int as n from discoveries d where ${weakSql}`)).rows[0]?.n ?? 0) : 0;
   const provider = getSearchProvider();
   return (<>
     <PageHead title="Discover" sub="Find potential projects, review the evidence, then save, link, flag or reject. Nothing becomes a project without your review." />
@@ -55,6 +57,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
         <Link className="btn sm" href={`/discoveries${status !== "review" ? `?status=${status}` : ""}`}>Show all searches</Link>
       </> : null}
     </div>
+    {weak ? <form action={rejectWeakAction} className="weak-bar"><input type="hidden" name="_back" value={listUrl} /><span>{weak} older find{weak === 1 ? " has" : "s have"} no clear scope, timing or reason to pursue.</span><button className="btn sm" type="submit">Move to Rejected</button></form> : null}
     {run?.report ? <details className="run-report"><summary>What this search did</summary><div className="pre small">{run.report}</div></details> : null}
     <form id="bulk" action={deleteDiscoveriesAction}><input type="hidden" name="_back" value={listUrl} /></form>
     <Card tight>{rows.length ? <><BulkBar formId="bulk" /><div className="list">{rows.map((d) => (
@@ -64,6 +67,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
         <div className="grow">
           <div className="ttl">{d.short_lead ? <span className="sl-badge" title={d.brief?.shortLeadReason ?? "Short lead time"}><i />Short lead</span> : null}{d.title} <Demo on={d.is_demo} /></div>
           {d.brief ? <div className="disc-facts">
+            {d.brief.projectType ? <span>{d.brief.projectType}</span> : null}
             {d.brief.stage ? <span>{C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage)}{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</span> : null}
             {d.brief.opening ? <span>Handover {d.brief.opening}</span> : null}
             {d.brief.value ? <span>{d.brief.value}</span> : null}
