@@ -22,7 +22,7 @@ export async function loadItems(from: string, to: string): Promise<Item[]> {
   // A task finished early stays on the day it was planned for
   const vent = (p: string) => sql.raw(`(select coalesce(json_agg(json_build_object('slug', v.slug, 'name', v.name) order by v.sort_order), '[]') from project_ventures pv join ventures v on v.id = pv.venture_id where pv.project_id = ${p}.project_id)`);
   const [t, m] = await Promise.all([
-    db.execute(sql`select t.id, t.title, t.due_date::text as orig, ${day}::text as day, t.status, t.priority, t.biz, t.is_meeting, t.meeting_status, t.starts_at, t.ends_at, t.external_id, p.name as proj, ${vent("t")} as ventures
+    db.execute(sql`select t.id, t.title, t.due_date::text as orig, ${day}::text as day, t.status, t.priority, t.biz, t.is_meeting, t.meeting_status, t.starts_at, t.ends_at, t.project_id, p.name as proj, ${vent("t")} as ventures
       from tasks t left join projects p on p.id = t.project_id
       where t.due_date is not null and t.status <> 'cancelled' and ((${day} between ${from}::date and ${to}::date) or (t.due_date between ${from}::date and ${to}::date))
       order by t.due_date, t.starts_at nulls last, t.created_at`),
@@ -30,11 +30,12 @@ export async function loadItems(from: string, to: string): Promise<Item[]> {
       where m.status <> 'cancelled' and (m.starts_at at time zone 'Asia/Dubai')::date between ${from}::date and ${to}::date order by m.starts_at`),
   ]);
   const at = (d: unknown) => (d ? minutes(timeOf(new Date(d as string))) : null);
+  const until = (d: unknown) => { const m = at(d); return m === 0 ? 1440 : m; }; // midnight closes the day
   const tag = (r: any) => tagOf(r.biz ?? null, r.ventures.map((v: any) => v.slug), r.ventures.map((v: any) => v.name));
   return [
     ...(t.rows as any[]).map((r): Item => ({ kind: "task", id: r.id, day: r.day, orig: r.orig, done: r.status === "done", ...tag(r), proj: r.proj, text: r.title, top: ["high", "urgent"].includes(r.priority),
-      meet: r.is_meeting || !!r.meeting_status, step: r.meeting_status ?? "", at: at(r.starts_at), end: at(r.ends_at), own: !!r.biz })),
-    ...(m.rows as any[]).map((r): Item => { const d = dayOf(new Date(r.starts_at)); return { kind: "meeting", id: r.id, day: d, orig: d, done: r.status === "done", ...tag(r), proj: r.proj, text: r.title, top: false, meet: false, step: "", at: at(r.starts_at), end: at(r.ends_at), own: false }; }),
+      meet: r.is_meeting || !!r.meeting_status, step: r.meeting_status ?? "", at: at(r.starts_at), end: until(r.ends_at), own: !!r.biz, projectId: r.project_id })),
+    ...(m.rows as any[]).map((r): Item => { const d = dayOf(new Date(r.starts_at)); return { kind: "meeting", id: r.id, day: d, orig: d, done: r.status === "done", ...tag(r), proj: r.proj, text: r.title, top: false, meet: false, step: "", at: at(r.starts_at), end: until(r.ends_at), own: false, projectId: null }; }),
   ];
 }
 

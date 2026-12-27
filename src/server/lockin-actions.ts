@@ -5,10 +5,10 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as S from "@/db/schema";
 import { atDubai, hhmm, isoDay } from "@/lib/dubai";
-import { isBiz, MEETING_STEPS, workSlots } from "@/lib/lockin";
+import { isBiz, MEETING_STEPS } from "@/lib/lockin";
 import { isUuid } from "@/lib/normalize";
 import { requireAdmin } from "./auth";
-import { createRecord, deleteRecord } from "./entities";
+import { createRecord, deleteRecord, updateRecord } from "./entities";
 import { sendPush } from "./lockin-push";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -45,15 +45,39 @@ export async function setMeetingStep(id: string, step: string): Promise<Result> 
   return { ok: true };
 }
 
-export async function addWork(v: { day: string; at: number | null; biz: string; projectId: string; text: string; top: boolean; meet: boolean }): Promise<Result> {
+type WorkForm = { day: string; from: number | null; to: number | null; biz: string; projectId: string; text: string; top: boolean; meet: boolean };
+/** Checks the add/edit sheet. Returns a sentence to show, or the values to save. */
+function readWork(v: WorkForm) {
+  const text = String(v.text ?? "").trim().slice(0, 300), ok = (m: unknown, max: number) => m === null || (Number.isInteger(m) && (m as number) >= 0 && (m as number) <= max);
+  if (!text) return "Write the task first";
+  if (!isoDay(v.day)) return "Pick a day";
+  if (!ok(v.from, 1439) || !ok(v.to, 1440)) return "Pick a time from the list";
+  if (v.to !== null && v.from === null) return "Pick a start time too";
+  if (v.from !== null && v.to !== null && v.to <= v.from) return "The end must be after the start";
+  const at = (m: number | null) => (m === null ? null : atDubai(v.day, hhmm(m)));
+  return { title: text, dueDate: v.day, startsAt: at(v.from), endsAt: at(v.to), projectId: isUuid(v.projectId) ? v.projectId : null, isMeeting: !!v.meet };
+}
+
+export async function addWork(v: WorkForm): Promise<Result> {
   await requireAdmin();
-  const text = String(v.text ?? "").trim().slice(0, 300);
-  if (!text) return fail("Write the task first");
-  if (!isoDay(v.day) || !isBiz(v.biz)) return fail("Pick a day and a business");
-  const slot = v.at === null ? null : workSlots(v.day).find((s) => s.a === v.at);
-  if (v.at !== null && !slot) return fail("That time is not a work block on this day");
-  await createRecord("tasks", { title: text, dueDate: v.day, startsAt: slot ? atDubai(v.day, hhmm(slot.a)) : null, biz: v.biz, projectId: isUuid(v.projectId) ? v.projectId : null,
-    priority: v.top ? "high" : "medium", isMeeting: !!v.meet, status: "open" });
+  const w = readWork(v);
+  if (typeof w === "string") return fail(w);
+  if (!isBiz(v.biz)) return fail("Pick a business");
+  await createRecord("tasks", { ...w, biz: v.biz, priority: v.top ? "high" : "medium", status: "open" });
+  fresh();
+  return { ok: true };
+}
+
+/** Change a task from the day view. Only what was changed is written, so PIP's own details stay as they are. */
+export async function editWork(id: string, v: WorkForm): Promise<Result> {
+  await requireAdmin();
+  const w = readWork(v);
+  if (typeof w === "string") return fail(w);
+  if (!isUuid(id)) return fail("Unknown task");
+  const [t] = await db.select().from(S.tasks).where(eq(S.tasks.id, id));
+  if (!t) return fail("Task not found");
+  const { projectId, ...rest } = w, wasTop = ["high", "urgent"].includes(t.priority);
+  await updateRecord("tasks", id, { ...rest, ...(projectId === t.projectId ? {} : { projectId }), ...(isBiz(v.biz) ? { biz: v.biz } : {}), ...(wasTop !== !!v.top ? { priority: v.top ? "high" : "medium" } : {}) });
   fresh();
   return { ok: true };
 }

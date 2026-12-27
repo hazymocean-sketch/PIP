@@ -67,7 +67,7 @@ export const prayersOf = (day: string, p: Prayers | null | undefined) => !p ? []
 /* ── A day ── */
 export type Item = {
   kind: "task" | "meeting"; id: string; day: string; /** the day it was first planned for */ orig: string; done: boolean;
-  biz: Biz | null; label: string | null; proj: string | null; text: string; top: boolean; meet: boolean; step: string; at: number | null; end: number | null; own: boolean;
+  biz: Biz | null; label: string | null; proj: string | null; text: string; top: boolean; meet: boolean; step: string; at: number | null; end: number | null; own: boolean; projectId: string | null;
 };
 export type Row = {
   key: string; kind: "task" | "meeting" | "routine" | "moved"; id: string; day: string; done: boolean; text: string; tag: Biz | Tag | null; label: string | null;

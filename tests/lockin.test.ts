@@ -4,11 +4,12 @@ import { db } from "@/db";
 import * as S from "@/db/schema";
 import { addDays, atDubai, todayDubai } from "@/lib/dubai";
 import { buildDay, followUpNudge, morningBrief, prayersOf, thursdayGym, workSlots, type Item } from "@/lib/lockin";
+import { buildHours, columns } from "@/lib/lockin-hours";
 import { collect, matchProject, type OldWeek } from "@/lib/lockin-move";
 import { claimReminder, loadItems, loadPrayers, parsePrayerMonth, tagOf } from "@/server/lockin";
 
 const P = { fajr: "05:40", dhuhr: "12:23", asr: "15:18", maghrib: "17:41", isha: "19:00" };
-const item = (x: Partial<Item>): Item => ({ kind: "task", id: "1", day: "2026-12-28", orig: "2026-12-28", done: false, biz: "moog", label: "MOOG", proj: null, text: "T", top: false, meet: false, step: "", at: null, end: null, own: false, ...x });
+const item = (x: Partial<Item>): Item => ({ kind: "task", id: "1", day: "2026-12-28", orig: "2026-12-28", done: false, biz: "moog", label: "MOOG", proj: null, text: "T", top: false, meet: false, step: "", at: null, end: null, own: false, projectId: null, ...x });
 const text = (d: string, items: Item[] = []) => buildDay(d, items, new Set(), P).map((b) => `${b.time} ${b.title ?? b.rows[0].text}`);
 
 describe("the weekly routine", () => {
@@ -35,6 +36,25 @@ describe("a day's work", () => {
     expect(followUpNudge("2026-12-28", xs)).toMatch(/follow-ups: Vida: Call Ali\./); expect(followUpNudge("2026-12-28", [xs[0]])).toBeNull();
   });
   it("tags come from the task, else the project's ventures", () => { expect(tagOf(null, ["calibro", "moog"], []).label).toBe("Both"); expect(tagOf(null, ["ffd"], ["FFD (Furniture Focused Design)"])).toEqual({ biz: null, label: "FFD" }); expect(tagOf("life", ["moog"], []).label).toBe("Personal"); });
+});
+
+describe("hour by hour", () => {
+  const D = "2026-12-28", H = (items: Item[], d = D) => buildHours(d, items, new Set(), P);
+  it("a task runs from its start to its end", () => { const [k] = H([item({ at: 840, end: 930 })]).work; expect(k).toMatchObject({ from: 840, to: 930, end: 930, time: "2:00–3:30", cols: 1 }); });
+  it("no end time shows the start only, drawn as an hour", () => expect(H([item({ at: 840 })]).work[0]).toMatchObject({ to: 900, time: "2:00" }));
+  it("overlapping tasks sit side by side, same-time tasks share a card, ticked last", () => {
+    const h = H([item({ id: "a", at: 540, end: 660 }), item({ id: "b", at: 600, end: 720 }), item({ id: "c", at: 900, end: 960, done: true }), item({ id: "d", at: 900, end: 960 })]);
+    expect(h.work.map((k) => [k.col, k.cols])).toEqual([[0, 2], [1, 2], [0, 1]]); expect(h.work[2].rows.map((r) => r.id)).toEqual(["d", "c"]);
+  });
+  it("nothing is lost or drawn over, any day, any time", () => {
+    for (let i = 0; i < 7; i++) { const d = addDays(D, i); for (let m = 0; m < 1440; m += 45) {
+      const h = H([item({ id: "x", day: d, orig: d, at: m, end: Math.min(1440, m + 15) }), item({ id: "y", day: d, orig: d, at: null }), item({ id: "z", day: d, orig: addDays(d, -1), at: m })], d);
+      const all = [...h.lists.flatMap((b) => b.rows), ...h.early, ...[...h.work, ...h.life].flatMap((k) => k.rows)];
+      expect(all.filter((r) => r.kind === "task").map((r) => r.id).sort()).toEqual(["x", "y", "z"]); expect(all.filter((r) => r.tag === "pray").length).toBe(5);
+      for (const lane of [h.work, h.life]) for (const a of lane) for (const b of lane) if (a !== b && a.col === b.col) expect(a.end <= b.from || b.end <= a.from).toBe(true);
+    } }
+  });
+  it("columns keep three overlaps apart", () => expect(columns([0, 1, 2].map((k) => ({ from: k * 10, end: 60, col: 0, cols: 1 }))).map((x) => x.col)).toEqual([0, 1, 2]));
 });
 
 describe("same data as PIP", () => {
