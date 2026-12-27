@@ -63,8 +63,8 @@ export const SCORING_SEED = [
 ] as const;
 
 /**
- * Weekly discovery: every sector is due Friday 08:00 (Dubai). They run two at a time so each check stays within the
- * time limit. Each run = 9 searches + AI pick of the best 5 (short-lead first) + a look-up of each find's details.
+ * Weekly discovery: every sector is due Friday 08:00 (Dubai). Each check of the timer does as many as fit in the
+ * time limit; the rest carry on at the next one. Each run = the sector's searches + 3 short-lead ones, then Reader → look-up → Checker → Judge.
  */
 const FRIDAY_AT = "08:00";
 const FRIDAY_SECTORS = [

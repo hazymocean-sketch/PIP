@@ -38,6 +38,7 @@ class TavilySearch implements SearchProvider {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.key}` },
       body: JSON.stringify({ query, max_results: opts.maxResults ?? 10, topic, ...(topic === "news" ? { days: opts.days ?? 30 } : {}), ...(opts.full ? { include_raw_content: "text" } : {}) }),
+      signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error(`Tavily error ${res.status}: ${(await res.text()).slice(0, 160)}`);
     const data = (await res.json()) as { results?: { title: string; url: string; content?: string; raw_content?: string | null; published_date?: string }[] };

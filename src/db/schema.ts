@@ -267,8 +267,8 @@ export const researchSessions = pgTable("research_sessions", {
   status: text("status").notNull().default("open"),
   report: text("report"),
   checklist: jsonb("checklist").$type<{ q: string; answer?: string; basis?: string }[]>(),
-  /** Raw search results staged during an AI-picked discovery run (cleared when the run finishes). */
-  candidates: jsonb("candidates").$type<{ keep: number; items: { title: string; url: string; snippet?: string | null; publishedAt?: string | null; sourceName?: string | null; query: string }[] }>(),
+  /** Saved progress of an AI-picked discovery run, so it can stop and carry on; keeps the near misses once it is done. */
+  candidates: jsonb("candidates").$type<import("@/server/curate").RunState>(),
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
   agentRunId: uuid("agent_run_id"),
@@ -277,11 +277,19 @@ export const researchSessions = pgTable("research_sessions", {
   updatedAt: updatedAt(),
 });
 
+/** Where a fact comes from: the page, its date, and the exact words. */
+export type FactEvidence = { value: string; quote: string; url: string; source: string; date: string | null; official?: boolean;
+  conflicts?: { value: string; quote: string; url: string; source: string; date: string | null }[] };
+export type SourceLabel = "verified" | "partly_verified" | "unverified";
 export type DiscoveryBrief = {
   projectName: string; projectType?: string | null; headline?: string; summary?: string | null; why?: string | null; value?: string | null;
   stage?: string | null; constructionPct?: number | null; opening?: string | null; openingIso?: string | null; shortLeadReason?: string | null;
   developer?: string | null; mainContractor?: string | null; others?: { name: string; role: string }[];
-  entryPoints?: { venture: string; how: string }[]; sources?: { url: string; title?: string | null }[];
+  entryPoints?: { venture: string; how: string }[]; sources?: { url: string; title?: string | null; date?: string | null }[];
+  /** Set by the fact checker (absent on finds from before it existed). */
+  label?: SourceLabel; facts?: Record<string, FactEvidence[]>; stageAsOf?: string | null; stale?: boolean; checkedAt?: string;
+  /** Newer confirmed facts about a project PIP already knew. */
+  updates?: { field: string; from: string | null; to: string; url: string; source: string; date: string | null; quote: string; at: string }[];
 };
 
 export const discoveries = pgTable("discoveries", {

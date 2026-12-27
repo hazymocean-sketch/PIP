@@ -357,9 +357,9 @@ export async function fillDiscoveryAction(id: string, fd: FormData) {
   const back = discBack(fd, `/discoveries/${id}`);
   const [d] = await db.select().from(S.discoveries).where(eq(S.discoveries.id, id));
   if (!d?.brief) redirect(withFlash(back, "error", "Nothing to look up"));
-  const { fillDiscovery } = await import("./curate");
-  const n = await fillDiscovery({ id, brief: d.brief, location: d.location }).catch(() => -1);
-  redirect(withFlash(back, n < 0 ? "error" : "ok", n < 0 ? "The look-up failed. Try again in a minute." : n ? `${n} detail${n === 1 ? "" : "s"} added` : "Nothing more found online yet"));
+  const { recheckDiscovery } = await import("./curate");
+  const r = await recheckDiscovery(d).catch(() => ({ changed: 0, reason: "The look-up failed. Try again in a minute." }));
+  redirect(withFlash(back, r.reason ? "error" : "ok", r.reason ?? (r.changed ? `${r.changed} fact${r.changed === 1 ? "" : "s"} added or corrected` : "Checked — nothing new to add")));
 }
 
 /** Delete one discovery from its page and move straight on to the next one. */

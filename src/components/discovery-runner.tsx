@@ -47,9 +47,15 @@ export function DiscoveryRunner({ sectors, locations, providerLabel }: { sectors
       }
       setStep(s.queries.length);
       if (picking) setPhase("picking");
-      const fin = await fetch("/api/discovery/finish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, ...totals }) }).then((r) => r.json()).catch(() => ({}));
+      // Checking takes a few calls: each one saves its progress, so this simply asks again until it is done
+      let fin: { created?: number; shortLead?: number; done?: boolean; paused?: string | null; status?: string } = {};
+      for (let k = 0; k < 12; k++) {
+        fin = await fetch("/api/discovery/finish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: s.sessionId, ...totals }) }).then((r) => r.json()).catch(() => ({ done: false }));
+        if (!picking || fin.done || fin.paused) break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
       setPhase("done");
-      const msg = picking ? `AI kept the best ${fin.created ?? 0} of ${found} results · ${fin.shortLead ?? 0} short lead time` : `${totals.created} new discoveries saved · ${totals.skipped} duplicates skipped`;
+      const msg = picking && fin.paused ? "The AI did not answer. Your search results are kept and PIP will try again by itself." : picking && !fin.done ? "Still checking. The results will appear here when it's finished." : picking && fin.status === "failed" ? "The search failed. Open the report to see why." : picking ? `AI kept the best ${fin.created ?? 0} of ${found} results · ${fin.shortLead ?? 0} short lead time` : `${totals.created} new discoveries saved · ${totals.skipped} duplicates skipped`;
       setTimeout(() => { router.push(`/discoveries?status=all&run=${s.sessionId}&ok=${encodeURIComponent(msg)}`); setPhase("idle"); }, 1600);
     } catch (err) {
       setError((err as Error).message); setPhase("error");

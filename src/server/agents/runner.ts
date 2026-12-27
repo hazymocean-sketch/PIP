@@ -95,7 +95,7 @@ const PLAYBOOKS: Record<string, Playbook> = {
     for (const g of gapList.slice(0, 4)) {
       await api.call("create_task", { title: `Research ${g.toLowerCase()} — ${p.name}`, projectId: p.id, dueInDays: 3, priority: "medium" }, `Open question: ${g}`);
     }
-    return `${gapList.length} research gaps on ${p.name}. ${results.length ? `${results.length} search results saved for review.` : "Web search not connected — research checklist and tasks prepared for manual work."}`;
+    return `${gapList.length} research gaps on ${p.name}. ${results.length ? `${results.length} search results sent to be checked for Discover.` : "Web search not connected — research checklist and tasks prepared for manual work."}`;
   },
 
   async lead_generation(api, run) {
@@ -113,7 +113,7 @@ const PLAYBOOKS: Record<string, Playbook> = {
         if (r.ok) proposed++;
       }
     }
-    return `${results.length ? `${results.length} new results saved.` : "No live search (not connected)."} ${proposed ? `${proposed} opportunity proposal(s) raised.` : v ? "No unworked projects for this venture." : "Select a venture to propose opportunities."}`;
+    return `${results.length ? `${results.length} new results sent to be checked.` : "No live search (not connected)."} ${proposed ? `${proposed} opportunity proposal(s) raised.` : v ? "No unworked projects for this venture." : "Select a venture to propose opportunities."}`;
   },
 
   async outreach(api, run) {

@@ -90,23 +90,12 @@ export const TOOLS: Record<string, ToolDef> = {
   },
 
   create_discoveries_from_results: {
-    key: "create_discoveries_from_results", label: "Save search results as discoveries", kind: "internal", consequential: false,
-    description: "Store real search results as discoveries for human review (skips duplicates).",
-    async run(ctx, { results, sessionId }) {
-      const list = (results ?? []) as { title: string; url: string; snippet?: string; publishedAt?: string; sourceName?: string }[];
-      let created = 0, skipped = 0;
-      for (const r of list) {
-        const nu = normalizeUrl(r.url);
-        const existing = nu ? await db.select({ id: discoveries.id }).from(discoveries).where(eq(discoveries.normalizedUrl, nu)).limit(1) : [];
-        if (existing.length) { skipped++; continue; }
-        await db.insert(discoveries).values({
-          title: r.title, normalizedTitle: normalizeName(r.title), summary: r.snippet ?? null, url: r.url, normalizedUrl: nu,
-          sourceName: r.sourceName ?? sourceFromUrl(r.url), publishedAt: toIsoDate(r.publishedAt), researchSessionId: sessionId ?? null,
-          infoStatus: "reported", aiGenerated: false, agentRunId: ctx.runId,
-        });
-        created++;
-      }
-      return { ok: true, data: { created, skipped }, message: `Saved ${created} discoveries for review, skipped ${skipped} duplicates.` };
+    key: "create_discoveries_from_results", label: "Check search results for discoveries", kind: "internal", consequential: false,
+    description: "Send real search results through Discover's checks. Only confirmed UAE projects are saved for review.",
+    async run(ctx, { results }) {
+      const { queueForChecking } = await import("@/server/research");
+      const q = await queueForChecking((results ?? []) as { title: string; url: string }[], { title: "Agent search", agentRunId: ctx.runId });
+      return { ok: true, data: { created: 0, queued: q?.count ?? 0, sessionId: q?.id ?? null }, message: q ? `${q.count} search results sent to be checked. Only confirmed UAE projects will appear in Discover.` : "No usable search results." };
     },
   },
 

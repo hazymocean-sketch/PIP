@@ -15,7 +15,7 @@ import { AgentButton, SourcesPanel } from "@/components/panels";
 import { Badge, Card, Demo, Empty, Flash, InfoBadge, PageHead, StatusBadge, Val, fmtDate, Sim } from "@/components/ui";
 import { Submit } from "@/components/client";
 
-export const maxDuration = 60;
+export const maxDuration = 180;
 export default async function DiscoveryPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const { id } = await params; if (!isUuid(id)) notFound(); const sp = await searchParams;
   const [d] = await db.select().from(S.discoveries).where(eq(S.discoveries.id, id));
@@ -62,7 +62,7 @@ export default async function DiscoveryPage({ params, searchParams }: { params: 
             <div><dt>Score</dt><dd>{typeof d.score === "number" ? `${d.score} / 100` : "—"}</dd></div>
             <div><dt>Client / developer</dt><dd className={d.brief.developer ? "" : "unk"}>{d.brief.developer ?? "Not stated"}</dd></div>
             <div><dt>Main contractor</dt><dd className={d.brief.mainContractor ? "" : "unk"}>{d.brief.mainContractor ?? "Not stated"}</dd></div>
-            <div className="wide"><dt>Consultants &amp; others</dt><dd className={d.brief.others?.length ? "" : "unk"}>{d.brief.others?.length ? d.brief.others.map((o, i) => <span key={i}>{i ? " · " : ""}{o.name} <span className="faint">({o.role})</span></span>) : "Not stated"}</dd></div>
+            <div className="wide"><dt>Consultants &amp; others</dt><dd className={d.brief.others?.length ? "" : "unk"}>{d.brief.others?.length ? d.brief.others.map((o, i) => <span key={i}>{i ? " · " : ""}{o.name} <span className="faint">({o.role.replace(/_/g, " ")})</span></span>) : "Not stated"}</dd></div>
           </dl>
           {d.brief.entryPoints?.length ? <div className="brief-entry"><div className="lbl">Entry point by venture</div>{d.brief.entryPoints.map((e, i) => <div key={i} className="ep"><Badge tone="outline">{e.venture}</Badge><span>{e.how}</span></div>)}</div> : null}
           {d.brief.sources?.length ? <div className="brief-src"><div className="lbl">Also reported by</div>{d.brief.sources.map((s, i) => <a key={i} className="link small" href={s.url} target="_blank" rel="noopener noreferrer">{s.title || s.url}</a>)}</div> : null}

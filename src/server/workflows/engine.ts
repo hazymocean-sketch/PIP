@@ -12,7 +12,7 @@ import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { syncCalendar } from "@/server/gcal";
 import { db } from "@/db";
 import {
-  appSettings, approvals, discoveries, events, newsItems, opportunities, projects, tasks, workflowRunLogs, workflowRuns, workflows,
+  appSettings, approvals, discoveries, events, newsItems, opportunities, projects, researchSessions, tasks, workflowRunLogs, workflowRuns, workflows,
   type WorkflowStep,
 } from "@/db/schema";
 import { addDays, notify, renderTemplate } from "@/server/core";
@@ -69,7 +69,7 @@ async function loadEntity(type: string | undefined, id: string | undefined) {
   return (row as Record<string, unknown>) ?? null;
 }
 
-export async function startWorkflowRun(workflowId: string, trigger: Record<string, unknown>) {
+export async function startWorkflowRun(workflowId: string, trigger: Record<string, unknown>, until?: number) {
   const [wf] = await db.select().from(workflows).where(eq(workflows.id, workflowId));
   if (!wf) throw new Error("Workflow not found");
   const entityType = trigger.entityType as string | undefined;
@@ -87,10 +87,10 @@ export async function startWorkflowRun(workflowId: string, trigger: Record<strin
       return { ...run, status: "skipped" };
     }
   }
-  return executeRun(run.id);
+  return executeRun(run.id, until);
 }
 
-export async function executeRun(runId: string) {
+export async function executeRun(runId: string, until = Date.now() + 200_000) {
   let [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, runId));
   const [wf] = await db.select().from(workflows).where(eq(workflows.id, run.workflowId));
   const ctx = (run.context ?? {}) as { entityType?: string; entityId?: string; entity?: Record<string, any> | null; vars?: Record<string, unknown> };
@@ -101,10 +101,15 @@ export async function executeRun(runId: string) {
     const step = wf.steps[i] as WorkflowStep;
     const cfg = step.config as Record<string, any>;
     try {
-      const outcome = await runStep(run, wf, step, cfg, ctx, tctx, i);
+      const outcome = await runStep(run, wf, step, cfg, ctx, tctx, i, until);
       if (outcome === "stop") {
         await db.update(workflowRuns).set({ status: "completed", currentStep: i + 1, finishedAt: new Date() }).where(eq(workflowRuns.id, runId));
         return { ...run, status: "completed" };
+      }
+      if (outcome === "later") { // out of time, or waiting for the AI: the same step carries on at the next check
+        const at = (ctx.vars?.resumeAt as string) || new Date().toISOString();
+        await db.update(workflowRuns).set({ status: "retrying", currentStep: i, context: ctx as object, nextAttemptAt: new Date(at) }).where(eq(workflowRuns.id, runId));
+        return { ...run, status: "retrying" };
       }
       if (outcome === "wait") {
         await db.update(workflowRuns).set({ status: "awaiting_approval", currentStep: i + 1 }).where(eq(workflowRuns.id, runId));
@@ -131,7 +136,7 @@ export async function executeRun(runId: string) {
   return { ...run, status: "completed" };
 }
 
-async function runStep(run: Run, wf: Workflow, step: WorkflowStep, cfg: Record<string, any>, ctx: any, tctx: Record<string, any>, i: number): Promise<"next" | "stop" | "wait"> {
+async function runStep(run: Run, wf: Workflow, step: WorkflowStep, cfg: Record<string, any>, ctx: any, tctx: Record<string, any>, i: number, until: number): Promise<"next" | "stop" | "wait" | "later"> {
   const link = linkFor(ctx.entityType, ctx.entityId);
   switch (step.type) {
     case "condition": {
@@ -176,12 +181,21 @@ async function runStep(run: Run, wf: Workflow, step: WorkflowStep, cfg: Record<s
       const { runDiscovery, sectorIdForSlug } = await import("@/server/research");
       const loc = (cfg.location as string) || "UAE";
       const template = typeof cfg.template === "string" && cfg.template ? cfg.template : "hotels-resorts";
+      const due = (run.trigger as { source?: string; due?: string } | null)?.source === "schedule" ? (run.trigger as { due?: string }).due : null;
       const r = await runDiscovery({ title: renderTemplate(cfg.title ?? `Scheduled discovery — ${loc}`, tctx), query: (cfg.query as string) ?? null,
-        sectorId: template === "custom" ? null : await sectorIdForSlug(template), location: loc, dateFrom: null, dateTo: null, template, keep: Number(cfg.keep) || 5 });
+        sectorId: template === "custom" ? null : await sectorIdForSlug(template), location: loc, dateFrom: null, dateTo: null, template, keep: Number(cfg.keep) || 5,
+        batch: due ? new Date(Date.parse(due) + DUBAI_OFFSET_MS).toISOString().slice(0, 10) : null, expected: due ? await sameSlot(wf) : undefined }, { until, resume: (ctx.vars?.sessionId as string) ?? null });
       if (!r.provider) { await log(run, "No search provider connected — discovery session prepared for manual work.", "warning", i, step.type); return "next"; }
-      if (r.errors.length && !r.created) throw new Error(`Search failed: ${r.errors[0]}`);
-      await log(run, `Discovery (${loc}): ${r.created} new, ${r.skipped} duplicates skipped${r.errors.length ? `, ${r.errors.length} query errors` : ""}.`, "success", i, step.type);
-      if (r.created) await notify(`${r.created} new discoveries (${loc})`, "Review them in Discover.", "info", "/discoveries");
+      if (!r.done) {
+        const [s] = await db.select({ c: researchSessions.candidates }).from(researchSessions).where(eq(researchSessions.id, r.session.id));
+        ctx.vars = { ...ctx.vars, sessionId: r.session.id, resumeAt: s?.c?.next ?? null };
+        await log(run, r.paused ? `The AI did not answer (${r.paused}). Search results are kept; only the AI step will be repeated.` : "Out of time for this check — progress saved, carrying on at the next one.", r.paused ? "warning" : "info", i, step.type);
+        return "later";
+      }
+      ctx.vars = { ...ctx.vars, sessionId: null, resumeAt: null };
+      await log(run, `Discovery (${loc}): ${r.status === "failed" ? "failed — see the search report" : r.created ? `${r.created} kept` : "nothing good enough"}${r.status === "partial" ? " (partly failed)" : ""}.`, r.status === "completed" ? "success" : "warning", i, step.type);
+      // Weekly runs send one summary when every sector is done; anything else says so itself
+      if (!due && r.created) await notify(`${r.created} new discover${r.created === 1 ? "y" : "ies"} (${loc})`, "Review them in Discover.", "info", "/discoveries");
       return "next";
     }
     case "run_news": {
@@ -274,14 +288,25 @@ export async function processEvents(limit = 50) {
   return started;
 }
 
+/** How many discovery schedules share this one's day and time (all sectors of the weekly run). */
+async function sameSlot(wf: Workflow) {
+  const all = await db.select({ steps: workflows.steps, schedule: workflows.schedule }).from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule")));
+  const key = (s: Workflow["schedule"]) => `${s?.every}|${s?.weekday}|${s?.at}`;
+  return Math.max(1, all.filter((w) => key(w.schedule) === key(wf.schedule) && (w.steps ?? []).some((s) => s.type === "run_discovery")).length);
+}
+
 /** Is anything scheduled due right now? (Cheap check used while PIP is open.) */
 export async function workDue(now = new Date()) {
   const [w] = await db.select({ id: workflows.id }).from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule"), or(isNull(workflows.nextRunAt), lte(workflows.nextRunAt, now)))).limit(1);
   if (w) return true;
   const [r] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, now))).limit(1);
-  return !!r;
+  if (r) return true;
+  const { openSessions } = await import("@/server/curate");
+  return (await openSessions(now, 1)).length > 0;
 }
 
+/** New work starts only inside this budget; one AI call may still take up to 90 s after it (limit: 300 s). */
+export const TICK_BUDGET_MS = 180_000;
 export type TickSource = "timer" | "app" | "manual";
 /** Runs whatever is due. Called by Vercel's timer (/api/cron/tick), by PIP itself while it is open (/api/tick), or by hand. */
 export async function tick(now = new Date(), source: TickSource = "manual") {
@@ -299,28 +324,32 @@ export async function tick(now = new Date(), source: TickSource = "manual") {
   }
   // 2. Events
   result.events = await processEvents(200);
-  // 3. Scheduled workflows
+  // Discovery is heavy, so everything below shares one time budget; whatever doesn't fit carries on at the next check
+  const until = Date.now() + TICK_BUDGET_MS, time = () => Date.now() < until;
+  // 3. Unfinished work first: retries, and discovery runs that stopped at the time limit
+  const retries = await db.select().from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, now))).orderBy(workflowRuns.nextAttemptAt);
+  for (const r of retries) {
+    if (!time()) { result.more = true; break; }
+    const claimed = await db.update(workflowRuns).set({ status: "running" }).where(and(eq(workflowRuns.id, r.id), eq(workflowRuns.status, "retrying"))).returning({ id: workflowRuns.id });
+    if (claimed.length) { await executeRun(r.id, until); result.retried++; }
+  }
+  // 4. Scheduled workflows
   const due = (await db.select().from(workflows).where(and(eq(workflows.enabled, true), eq(workflows.triggerType, "schedule"), or(isNull(workflows.nextRunAt), lte(workflows.nextRunAt, now)))))
     .sort((a, b) => (a.nextRunAt?.getTime() ?? 0) - (b.nextRunAt?.getTime() ?? 0));
-  // Discovery runs are heavy (9 searches + AI): at most 2 per tick; the rest stay due for the next tick
-  let discoveryRuns = 0;
   for (const wf of due) {
-    const heavy = (wf.steps ?? []).some((s) => s.type === "run_discovery");
-    if (heavy && wf.nextRunAt !== null && discoveryRuns >= 2) { result.more = true; continue; }
+    if (wf.nextRunAt !== null && !time()) { result.more = true; continue; }
     // Claim it first, so two checks at the same moment never run the same job twice
     const claimed = await db.update(workflows).set({ nextRunAt: nextScheduledRun(wf.schedule, now) })
       .where(and(eq(workflows.id, wf.id), wf.nextRunAt === null ? isNull(workflows.nextRunAt) : lte(workflows.nextRunAt, now))).returning({ id: workflows.id });
     if (!claimed.length) continue;
-    if (heavy && wf.nextRunAt !== null) discoveryRuns++;
     if (wf.nextRunAt === null) continue; // first tick only sets the schedule
-    await startWorkflowRun(wf.id, { source: "schedule" });
+    await startWorkflowRun(wf.id, { source: "schedule", due: wf.nextRunAt.toISOString() }, until);
     result.scheduled++;
   }
-  // 4. Retries
-  const retries = await db.select().from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, now)));
-  for (const r of retries) {
-    const claimed = await db.update(workflowRuns).set({ status: "running" }).where(and(eq(workflowRuns.id, r.id), eq(workflowRuns.status, "retrying"))).returning({ id: workflowRuns.id });
-    if (claimed.length) { await executeRun(r.id); result.retried++; }
-  }
+  // 5. Other discovery sessions waiting for their AI steps (a search whose page was closed, or an agent's results)
+  const { advanceSession, openSessions } = await import("@/server/curate");
+  const owned = new Set((await db.execute(sql`select context->'vars'->>'sessionId' as id from workflow_runs where status = 'retrying' and context->'vars'->>'sessionId' is not null`)).rows.map((r: any) => r.id));
+  for (const id of (await openSessions()).filter((x) => !owned.has(x))) { if (!time()) { result.more = true; break; } await advanceSession(id, until); }
+  if (!result.more) result.more = !!(await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(eq(workflowRuns.status, "retrying"), lte(workflowRuns.nextAttemptAt, new Date()))).limit(1)).length || (await openSessions()).some((x) => !owned.has(x));
   return result;
 }

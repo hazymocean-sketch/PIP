@@ -47,7 +47,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
       </Card>
     </div>
     <Tabs active={{ review: "To review", needs_verification: "Needs verification", saved: "Saved", rejected: "Rejected", all: "All" }[status] ?? "To review"} items={[
-      { href: `/discoveries${runQs("review")}`, label: "To review", count: n("new") + n("needs_verification") }, { href: `/discoveries?status=needs_verification${runQs("x")}`, label: "Needs verification", count: n("needs_verification") },
+      { href: `/discoveries${runQs("review")}`, label: "To review", count: n("new") }, { href: `/discoveries?status=needs_verification${runQs("x")}`, label: "Needs verification", count: n("needs_verification") },
       { href: `/discoveries?status=saved${runQs("x")}`, label: "Saved", count: n("saved") }, { href: `/discoveries?status=rejected${runQs("x")}`, label: "Rejected", count: n("rejected") }, { href: `/discoveries?status=all${runQs("x")}`, label: "All" }]} />
     <div className="run-bar">
       <RunPicker runs={runs} value={f.run} status={status} />

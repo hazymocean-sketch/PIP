@@ -133,7 +133,7 @@ describe("Friday discovery plan", () => {
     const daily = (await db.select().from(S.workflows)).filter((w) => w.name === "Daily discovery — hotels & resorts (UAE)");
     expect(daily.every((w) => !w.enabled)).toBe(true);
   });
-  it("a tick runs at most 2 discovery workflows; the rest wait for the next tick", async () => {
+  it("one check runs as many sectors as fit in its time budget, each once", async () => {
     const { tick } = await import("@/server/workflows/engine");
     await db.update(S.workflows).set({ enabled: false });
     const past = new Date(Date.now() - 3600e3);
@@ -144,8 +144,8 @@ describe("Friday discovery plan", () => {
       ids.push(w.id);
     }
     const r = await tick();
-    expect(r.scheduled).toBe(2);
+    expect(r.scheduled).toBe(3); expect(r.more).toBe(false);
     const still = (await db.select().from(S.workflows)).filter((w) => ids.includes(w.id) && w.nextRunAt && w.nextRunAt <= new Date());
-    expect(still.length).toBe(1);
+    expect(still.length).toBe(0);
   });
 });

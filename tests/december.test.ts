@@ -11,7 +11,6 @@ import { db } from "@/db";
 import * as S from "@/db/schema";
 import { createRecord, updateRecord, parseFields } from "@/server/entities";
 import { goLive, mergeProjectDeals, rehomeDeals, closeDeal, stopLive, upgradeDeals } from "@/server/live";
-import { fillDiscovery } from "@/server/curate";
 import { groundFacts } from "@/server/facts";
 import { stateSql, taskDaySql } from "@/server/project-state";
 import { nextScheduledRun, tick, workDue } from "@/server/workflows/engine";
@@ -77,16 +76,6 @@ describe("one project, one stage", () => {
 });
 
 describe("finding facts", () => {
-  const brief = { projectName: "Palm Test Hotel", stage: null } as S.DiscoveryBrief;
-  const disc = async () => (await db.insert(S.discoveries).values({ title: "Palm Test Hotel", normalizedTitle: "palm test hotel", brief }).returning())[0];
-  it("fills blanks from pages, searching the whole web rather than recent news", async () => {
-    h.page = "Palm Test Hotel is developed by Emaar Properties. Main contractor: Khansaheb. Handover is planned for Q3 2028."; h.opts = [];
-    h.ai = () => JSON.stringify({ developer: "Emaar Properties PJSC", main_contractor: "Khansaheb", expected_completion: "Q3 2028", others: [{ name: "Invented Architects", role: "architect" }] });
-    const d = await disc(); expect(await fillDiscovery({ id: d.id, brief, location: "Dubai" })).toBe(3);
-    const [n] = await db.select().from(S.discoveries).where(eq(S.discoveries.id, d.id));
-    expect(n.brief).toMatchObject({ developer: "Emaar Properties PJSC", mainContractor: "Khansaheb", opening: "Q3 2028" }); expect(n.brief!.others ?? []).toEqual([]);
-    expect(n.developerName).toBe("Emaar Properties PJSC"); expect(h.opts.every((o) => o.topic === "general" && o.full)).toBe(true);
-  });
   it("drops anything not written in the pages", () => {
     expect(groundFacts({ developer: "Nakheel", main_contractor: "ALEC", expected_completion: "2031" }, "Built by ALEC, opening 2028")).toMatchObject({ developer: null, main_contractor: "ALEC", expected_completion: null });
     expect(groundFacts({ developer: "Ale" }, "Built by ALEC").developer).toBeNull();
@@ -103,7 +92,7 @@ describe("scheduler", () => {
     const past = new Date(Date.now() - 60_000); await db.update(S.workflows).set({ nextRunAt: past }).where(eq(S.workflows.id, weekly[0].id));
     await seedBase(); expect((await db.select().from(S.workflows).where(eq(S.workflows.id, weekly[0].id)))[0].nextRunAt!.getTime()).toBe(past.getTime());
   });
-  it("two checks at once run each job once, two sectors per check", async () => {
+  it("two checks at once run each job once", async () => {
     h.ai = () => "[]"; h.page = "nothing";
     await db.update(S.workflows).set({ enabled: false }); const weekly = (await db.select().from(S.workflows)).filter((x) => x.name.startsWith("Weekly discovery —")).slice(0, 3);
     for (const x of weekly) await db.update(S.workflows).set({ enabled: true, nextRunAt: new Date(Date.now() - 1000), steps: [x.steps[0]] }).where(eq(S.workflows.id, x.id));

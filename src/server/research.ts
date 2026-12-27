@@ -53,7 +53,7 @@ export const PILOT_SOURCES = [
 
 /**
  * Ready-made searches per sector (keyed by the top-level sector slug). Discover uses the chosen sector's list;
- * the weekly scheduled searches use the same lists. At most 6 run per search (search credits).
+ * the weekly scheduled searches use the same lists. All of a sector's searches run, plus your own words when you typed some.
  */
 export const SECTOR_QUERIES: Record<string, string[]> = {
   "hotels-resorts": HOTEL_PILOT_QUERIES,
@@ -126,8 +126,12 @@ export function manualSearchLinks(query: string) {
 
 /** template: a sector slug, "custom" (only the typed words), or null = pick from the sector (or the general list). */
 type DiscoveryParams = { title: string; query: string | null; sectorId: string | null; location: string | null; dateFrom: string | null; dateTo: string | null; template?: string | null;
-  /** How many discoveries to keep when the AI picks (scheduled runs: 5). */ keep?: number };
-export const MAX_QUERIES = 6; // sector searches per run (+3 short-lead searches when the AI picks)
+  /** How many discoveries to keep when the AI picks (scheduled runs: 5). */ keep?: number;
+  /** Weekly run this belongs to, and how many sectors it has (for the one summary at the end). */ batch?: string | null; expected?: number };
+export const MAX_QUERIES = 9; // all 8 hotel searches + your own words (+3 short-lead searches when the AI picks)
+/** A sector's own searches, without typed words (used for the one wider pass). */
+export const sectorQueries = (template: string | null, location: string | null) => buildQueries(null, location, template).slice(0, MAX_QUERIES);
+const daysSince = (from: string | null) => (from ? Math.min(365, Math.max(1, Math.ceil((Date.now() - Date.parse(from)) / 864e5))) : null);
 
 /** Step 1: create the session and decide which queries will run. */
 export async function startDiscoverySession(params: DiscoveryParams) {
@@ -142,7 +146,7 @@ export async function startDiscoverySession(params: DiscoveryParams) {
   const [session] = await db.insert(researchSessions).values({
     kind: "discovery", title: params.title, query: queries.join("\n"), sectorId: params.sectorId, location: params.location,
     dateFrom: params.dateFrom, dateTo: params.dateTo, provider: provider?.id ?? "manual", status: provider ? "running" : "open",
-    candidates: picking ? { keep: params.keep ?? KEEP_MANUAL, items: [] } : null,
+    candidates: picking ? { keep: params.keep ?? KEEP_MANUAL, items: [], template, from: params.dateFrom, days: daysSince(params.dateFrom), batch: params.batch ?? null, expected: params.expected } : null,
   }).returning();
   return { session, queries, provider: provider ? { id: provider.id, label: provider.label } : null };
 }
@@ -157,14 +161,16 @@ export async function runDiscoveryQuery(sessionId: string, q: string) {
   if (session.candidates) {
     // AI-pick mode: stage the results; nothing is saved until the run finishes
     try {
-      const results = await provider.search(q, { maxResults: 6 });
-      const staged = results.filter((r) => r.url).map((r) => ({ title: (r.title || r.url).slice(0, 300), url: r.url, snippet: r.snippet?.slice(0, 1200) ?? null, publishedAt: r.publishedAt ?? null, sourceName: r.sourceName ?? null, query: q }));
+      const { stage } = await import("./curate");
+      const staged = stage(await provider.search(q, { maxResults: 6, ...(session.candidates.days ? { days: session.candidates.days } : {}) }), q, session.dateFrom);
       if (staged.length) await db.execute(sql`update research_sessions set candidates = jsonb_set(candidates, '{items}', coalesce(candidates->'items', '[]'::jsonb) || ${JSON.stringify(staged)}::jsonb) where id = ${sessionId}`);
       return { created: 0, skipped: 0, staged: staged.length, errors };
     } catch (e) { errors.push(`Search “${q}” failed: ${((e as Error).message || "").slice(0, 160)}`); return { created, skipped, staged: 0, errors }; }
   }
   try {
-    const results = await provider.search(q, { maxResults: 8 });
+    // No AI connected: nothing can be checked, so these go to "Needs verification"
+    const from = session.dateFrom, days = daysSince(from);
+    const results = (await provider.search(q, { maxResults: 8, ...(days ? { days } : {}) })).filter((r) => !from || (toIsoDate(r.publishedAt) ?? "") >= from);
     for (const r of results) {
       try {
         const nu = normalizeUrl(r.url);
@@ -173,7 +179,7 @@ export async function runDiscoveryQuery(sessionId: string, q: string) {
         const title = (r.title || r.url).slice(0, 500);
         const [d] = await db.insert(discoveries).values({
           researchSessionId: session.id, title, normalizedTitle: normalizeName(title), summary: r.snippet?.slice(0, 4000) ?? null, url: r.url, normalizedUrl: nu,
-          sourceName: r.sourceName ?? sourceFromUrl(r.url), publishedAt: toIsoDate(r.publishedAt), sectorId: session.sectorId, location: session.location, infoStatus: "reported",
+          sourceName: r.sourceName ?? sourceFromUrl(r.url), publishedAt: toIsoDate(r.publishedAt), sectorId: session.sectorId, location: session.location, infoStatus: "reported", status: "needs_verification",
         }).returning();
         await emitEvent("discovery.created", "discovery", d.id, {});
         created++;
@@ -186,19 +192,16 @@ export async function runDiscoveryQuery(sessionId: string, q: string) {
 }
 
 /** Step 3: write the summary report and close the session. */
-export async function finishDiscoverySession(sessionId: string, totals: { created: number; skipped: number; errors: string[] }) {
+export async function finishDiscoverySession(sessionId: string, totals: { created: number; skipped: number; errors: string[] }, until?: number): Promise<{ created: number; skipped: number; errors: string[]; shortLead?: number; done?: boolean; stage?: string; paused?: string | null; status?: string }> {
   const provider = getSearchProvider();
   if (!provider) return totals;
   const [session] = await db.select().from(researchSessions).where(eq(researchSessions.id, sessionId));
   if (session?.candidates) {
-    const { pickDiscoveries, pickReport } = await import("./curate");
-    const st = await pickDiscoveries(sessionId);
-    const report = st ? pickReport(st, session.candidates.keep) : "Nothing to pick.";
-    await db.update(researchSessions).set({
-      status: totals.errors.length && !st?.kept ? "failed" : "completed", candidates: null, updatedAt: new Date(),
-      report: `Automated search via ${provider.label}, picked by AI.\n${report}${totals.errors.length ? `\n\nIssues (${totals.errors.length}):\n${totals.errors.join("\n")}` : ""}`,
-    }).where(eq(researchSessions.id, sessionId));
-    return { ...totals, created: st?.kept ?? 0, shortLead: st?.shortLead ?? 0 };
+    // The AI steps: each call does as much as fits in the time limit, and can be repeated until `done`
+    const { advanceSession } = await import("./curate");
+    if (!session.candidates.stage) await db.update(researchSessions).set({ candidates: { ...session.candidates, stage: "read", errors: totals.errors } }).where(eq(researchSessions.id, sessionId));
+    const r = await advanceSession(sessionId, until);
+    return { ...totals, created: r.saved, shortLead: r.shortLead, done: r.done, stage: r.stage, paused: r.paused ?? null, status: r.status };
   }
   await db.update(researchSessions).set({
     status: totals.errors.length && !totals.created ? "failed" : "completed",
@@ -208,19 +211,36 @@ export async function finishDiscoverySession(sessionId: string, totals: { create
   return totals;
 }
 
-/** All-in-one (used by scheduled workflows and tests). */
-export async function runDiscovery(params: DiscoveryParams) {
+/** Scheduled runs: create the session with its searches queued, then carry it as far as time allows. `runDiscovery` can be called again with `resume`. */
+export async function runDiscovery(params: DiscoveryParams, opts: { until?: number; resume?: string | null } = {}) {
+  const totals = { created: 0, skipped: 0, errors: [] as string[], done: true, paused: null as string | null, status: "" as string | undefined };
+  const { advanceSession } = await import("./curate");
+  if (opts.resume) {
+    const [session] = await db.select().from(researchSessions).where(eq(researchSessions.id, opts.resume));
+    if (session) { const r = await advanceSession(session.id, opts.until); return { session, provider: session.provider, ...totals, created: r.saved, done: r.done, paused: r.paused ?? null, status: r.status }; }
+  }
   const { session, queries, provider } = await startDiscoverySession(params);
-  const totals = { created: 0, skipped: 0, errors: [] as string[] };
-  if (provider) {
+  if (provider && session.candidates) {
+    await db.update(researchSessions).set({ candidates: { ...session.candidates, stage: "search", queries } }).where(eq(researchSessions.id, session.id));
+    const r = await advanceSession(session.id, opts.until);
+    Object.assign(totals, { created: r.saved, done: r.done, paused: r.paused ?? null, status: r.status });
+  } else if (provider) {
     for (const q of queries) {
       const r = await runDiscoveryQuery(session.id, q);
       totals.created += r.created; totals.skipped += r.skipped; totals.errors.push(...r.errors);
     }
-    const fin = await finishDiscoverySession(session.id, totals);
-    Object.assign(totals, fin);
+    await finishDiscoverySession(session.id, totals);
   }
   return { session, provider: provider?.id ?? null, ...totals };
+}
+
+/** Results found by an agent: checked in exactly the same way as a Discover search before anything is saved. */
+export async function queueForChecking(results: { title: string; url: string; snippet?: string; publishedAt?: string | null; sourceName?: string | null }[], p: { title: string; agentRunId?: string | null }) {
+  const { stage } = await import("./curate"); const items = stage(results.filter((r) => r?.url), p.title);
+  if (!items.length) return null;
+  const [s] = await db.insert(researchSessions).values({ kind: "discovery", title: p.title.slice(0, 200), query: p.title, provider: getSearchProvider()?.id ?? "manual", status: "running", agentRunId: p.agentRunId ?? null,
+    candidates: { keep: 5, items, stage: "read", template: "agent" } }).returning();
+  return { id: s.id, count: items.length };
 }
 
 /** The project this name most likely already is (same name, or very similar). Used to avoid saving duplicates. */

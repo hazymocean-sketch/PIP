@@ -9,7 +9,7 @@ export function AutoTick() {
       if (busy || stop || document.visibilityState === "hidden") return;
       busy = true;
       try {
-        for (let i = 0; i < 6 && !stop; i++) { // two sector searches per call; keep going until all are done
+        for (let i = 0; i < 20 && !stop; i++) { // each call does what fits in the time limit; keep going until all are done
           const r = await fetch("/api/tick", { method: "POST" });
           if (!r.ok || !((await r.json()) as { more?: boolean }).more) break;
         }

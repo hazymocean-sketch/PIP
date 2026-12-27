@@ -11,7 +11,7 @@ export function parseFilter(sp: Record<string, string | undefined>): DiscFilter 
 }
 
 export function filterWhere(f: DiscFilter) {
-  const s = f.status === "review" ? sql`d.status in ('new','needs_verification')` : f.status === "all" ? sql`true` : sql`d.status = ${f.status}`;
+  const s = f.status === "review" ? sql`d.status = 'new'` : f.status === "all" ? sql`true` : sql`d.status = ${f.status}`;
   return f.run ? sql`${s} and d.research_session_id = ${f.run}` : s;
 }
 
