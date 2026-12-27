@@ -126,3 +126,14 @@ See `docs/DEPLOYMENT.md` to go live and `docs/STATUS.md` for what works and what
 ## Google Calendar → Tasks
 
 Set `GCAL_ICS_URL` in Vercel to the calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar). PIP then creates a task for each new single event from 7 days ago to 60 days ahead. It is insert-only: existing tasks are never changed or deleted, and each event is imported once (`tasks.external_id`). The sync runs in the daily cron tick, when the Tasks page opens (at most every 10 minutes), and from the **Sync calendar** button. Recurring series are skipped. The feed URL is never logged or shown.
+
+## LOCKIN.MODE
+
+`/lockin` is a separate space inside PIP with its own look (`src/components/lockin.module.css`): a menu, the Agenda and LEVEL.MODE.
+
+- Work tasks are PIP's own `tasks` rows, so a tick in either place is the same tick.
+- The weekly routine is in `src/lib/lockin.ts`. Its ticks are in `lockin_ticks`.
+- Prayer times come from Aladhan (method 16, Dubai) and are saved in `prayer_times`; this month is read again once a day. Friday prayer is fixed at 12:45.
+- Phone reminders: `/api/cron/lockin/brief` and `/nudge`, called by Vercel's timer with `CRON_SECRET`.
+- `/lockin/move` copies the old Netlify app's tasks into PIP once, after a full backup in `app_settings`.
+- Browser test: `node tests/lockin-e2e.mjs`.

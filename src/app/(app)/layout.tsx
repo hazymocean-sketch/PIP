@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -36,6 +37,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <NavCollapse initial={collapsed} />
             <label htmlFor="nav-toggle" className="nav-close" aria-label="Close menu">✕</label>
           </div>
+          <Link href="/lockin" className="lockin-door" title="LOCKIN.MODE"><span>LOCKIN.MODE</span><i aria-hidden="true">→</i></Link>
           <nav className="nav">
             <NavLink href="/command" count={c.approvals} alert={c.approvals > 0}><Icon name="command" />Command</NavLink>
             <NavLink href="/" className="nav-today"><Icon name="today" />Dashboard</NavLink>

@@ -430,6 +430,11 @@ export const tasks = pgTable("tasks", {
   pipelineStage: text("pipeline_stage"),
   createdByAgentId: uuid("created_by_agent_id"),
   workflowRunId: uuid("workflow_run_id"),
+  /** LOCKIN.MODE tag when the task has no project to take it from: moog | calibro | all (both) | life (personal). */
+  biz: text("biz"),
+  /** LOCKIN.MODE: this task is about a meeting, and how far arranging it has got. */
+  isMeeting: boolean("is_meeting").notNull().default(false),
+  meetingStatus: text("meeting_status"),
   /** Source key for imported tasks (e.g. "gcal:<event uid>"); prevents duplicate imports. */
   externalId: text("external_id").unique(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -681,5 +686,34 @@ export const wonLog = pgTable("won_log", {
   kind: text("kind").notNull().default("update"),
   occurredOn: date("occurred_on"),
   note: text("note").notNull(),
+  createdAt: createdAt(),
+});
+
+/* ───────────────────────── LOCKIN.MODE ───────────────────────── */
+
+/** Ticks on the fixed routine and prayers: one row per day and item (work ticks live on tasks). */
+export const lockinTicks = pgTable("lockin_ticks", {
+  day: date("day").notNull(),
+  item: text("item").notNull(),
+  doneAt: timestamp("done_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.day, t.item] })]);
+
+/** Dubai prayer times ("HH:MM"), refreshed from the source every day. */
+export const prayerTimes = pgTable("prayer_times", {
+  day: date("day").primaryKey(),
+  fajr: text("fajr").notNull(),
+  dhuhr: text("dhuhr").notNull(),
+  asr: text("asr").notNull(),
+  maghrib: text("maghrib").notNull(),
+  isha: text("isha").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Phones that asked for the morning brief and the afternoon nudge. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: id(),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
   createdAt: createdAt(),
 });
