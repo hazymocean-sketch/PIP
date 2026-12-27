@@ -3,9 +3,10 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as C from "@/lib/constants";
 import { DISCOVERY_FIELDS } from "@/lib/fields";
-import { deleteDiscoveriesAction, deleteSearchRunAction, rejectWeakAction } from "@/server/actions";
+import { deleteDiscoveriesAction, deleteSearchRunAction, rejectWeakAction, retryRunAction } from "@/server/actions";
 import { filterQs, filterWhere, parseFilter } from "@/server/discovery-list";
 import { BulkBar, ConfirmButton, RunPicker } from "@/components/discovery-client";
+import { SourceBadge, StageAsOf, Updates } from "@/components/evidence";
 import { Icon } from "@/components/icons";
 import { DiscoveryRunner } from "@/components/discovery-runner";
 import { loadRefOptions } from "@/server/entities";
@@ -37,6 +38,12 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
   const n = (s: string) => counts.find((c) => c.status === s)?.n ?? 0;
   const refs = await loadRefOptions(DISCOVERY_FIELDS);
   const weak = status === "review" ? Number((await db.execute(sql`select count(*)::int as n from discoveries d where ${weakSql}`)).rows[0]?.n ?? 0) : 0;
+  // Near misses: of the chosen search, or of the latest one (all sectors of the last weekly run)
+  const nearR = (await db.execute(f.run ? sql`select r.id, r.candidates->'near' as near from research_sessions r where r.id = ${f.run}`
+    : sql`with last as (select created_at, candidates->>'batch' as batch from research_sessions where kind = 'discovery' and candidates->>'stage' = 'done' order by created_at desc limit 1)
+      select r.id, r.candidates->'near' as near from research_sessions r, last where r.kind = 'discovery' and r.candidates->>'stage' = 'done' and (r.created_at = last.created_at or r.candidates->>'batch' = last.batch)`)).rows as { near: { name: string; url: string | null; reason: string; score?: number | null }[] | null }[];
+  const near = nearR.flatMap((r) => r.near ?? []).slice(0, 120);
+  const failed = (await db.execute(sql`select r.id, r.title, r.created_at, s.name as sector from research_sessions r left join sectors s on s.id = r.sector_id where r.kind = 'discovery' and r.status = 'failed' and jsonb_array_length(coalesce(r.candidates->'items', '[]'::jsonb)) > 0 and r.created_at > now() - interval '14 days' order by r.created_at desc limit 8`)).rows as { id: string; title: string; created_at: string; sector: string | null }[];
   const provider = getSearchProvider();
   return (<>
     <PageHead title="Discover" sub="Find potential projects, review the evidence, then save, link, flag or reject. Nothing becomes a project without your review." />
@@ -58,6 +65,7 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
       </> : null}
     </div>
     {weak ? <form action={rejectWeakAction} className="weak-bar"><input type="hidden" name="_back" value={listUrl} /><span>{weak} older find{weak === 1 ? " has" : "s have"} no clear scope, timing or reason to pursue.</span><button className="btn sm" type="submit">Move to Rejected</button></form> : null}
+    {failed.map((x) => <form key={x.id} action={retryRunAction.bind(null, x.id)} className="weak-bar"><span>The AI step failed for {x.sector ?? x.title} ({fmtDate(x.created_at, true)}). The search results are kept.</span><button className="btn sm" type="submit">Retry</button></form>)}
     {run?.report ? <details className="run-report"><summary>What this search did</summary><div className="pre small">{run.report}</div></details> : null}
     <form id="bulk" action={deleteDiscoveriesAction}><input type="hidden" name="_back" value={listUrl} /></form>
     <Card tight>{rows.length ? <><BulkBar formId="bulk" /><div className="list">{rows.map((d) => (
@@ -68,17 +76,21 @@ export default async function Discoveries({ searchParams }: { searchParams: Prom
           <div className="ttl">{d.short_lead ? <span className="sl-badge" title={d.brief?.shortLeadReason ?? "Short lead time"}><i />Short lead</span> : null}{d.title} <Demo on={d.is_demo} /></div>
           {d.brief ? <div className="disc-facts">
             {d.brief.projectType ? <span>{d.brief.projectType}</span> : null}
-            {d.brief.stage ? <span>{C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage)}{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</span> : null}
+            {d.brief.stage ? <span>{C.label(C.DEVELOPMENT_STAGE, d.brief.stage, d.brief.stage)} <StageAsOf b={d.brief} />{typeof d.brief.constructionPct === "number" ? ` · ${d.brief.constructionPct}% built` : ""}</span> : null}
             {d.brief.opening ? <span>Handover {d.brief.opening}</span> : null}
             {d.brief.value ? <span>{d.brief.value}</span> : null}
             {d.brief.developer ? <span>Developer: {d.brief.developer}</span> : null}
             {d.brief.mainContractor ? <span>Contractor: {d.brief.mainContractor}</span> : null}
           </div> : null}
-          <div className="meta">{C.label(C.DISCOVERY_KIND, d.kind)} · {d.source_name ?? "No source"} · {fmtDate(d.published_at) ?? "date unknown"}{d.location ? ` · ${d.location}` : ""}{d.sector ? ` · ${d.sector}` : ""}</div>
+          <div className="meta">{C.label(C.DISCOVERY_KIND, d.kind)} · {d.source_name ?? "No source"}{d.brief?.checkedAt && d.brief.sources?.length ? ` + ${d.brief.sources.length} more` : ""} · {fmtDate(d.published_at) ?? "date unknown"}{d.location ? ` · ${d.location}` : ""}{d.sector ? ` · ${d.sector}` : ""}</div>
+          {d.brief ? <Updates b={d.brief} /> : null}
           {d.suggested ? <div className="small" style={{ marginTop: 3 }}>Suggested for: {d.suggested}</div> : null}
           {d.possible_dup && d.status !== "saved" ? <div className="small" style={{ marginTop: 3, color: "var(--amber)" }}>Possible duplicate of: {d.possible_dup}</div> : null}
         </div>
-        <div className="stack" style={{ gap: 6, alignItems: "flex-end" }}>{typeof d.score === "number" ? <span className="score-chip" title="How good a lead this is for your ventures (AI, 0–100)">{d.score}</span> : null}<StatusBadge value={d.status} opts={C.DISCOVERY_STATUS} /><InfoBadge value={d.info_status} />{d.ai_generated ? <Badge tone="sim">AI-generated</Badge> : null}</div>
+        <div className="stack" style={{ gap: 6, alignItems: "flex-end" }}>{typeof d.score === "number" ? <span className="score-chip" title="How good a lead this is for your ventures (AI, 0–100)">{d.score}</span> : null}<StatusBadge value={d.status} opts={C.DISCOVERY_STATUS} />{d.brief?.label ? <SourceBadge value={d.brief.label} /> : <><InfoBadge value={d.info_status} />{d.ai_generated ? <Badge tone="sim">AI-generated</Badge> : null}</>}</div>
       </Link></div>))}</div></> : <Empty title="Nothing to review">Run a discovery search — or wait for the scheduled ones.</Empty>}</Card>
+    {near.length ? <details className="near"><summary>Near misses from {f.run ? "this search" : "the last run"} ({near.length})</summary>
+      {near.map((x, i) => <div key={i} className="near-row"><span>{x.url ? <a className="link" href={x.url} target="_blank" rel="noopener noreferrer">{x.name}</a> : x.name}</span><span>{x.reason}</span></div>)}
+    </details> : null}
   </>);
 }

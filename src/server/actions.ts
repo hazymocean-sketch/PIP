@@ -352,6 +352,15 @@ export async function rejectWeakAction(fd: FormData) {
 }
 
 /** Look one find up by name to fill in developer, contractor and handover date. */
+/** Repeat only the AI step of a failed search, on the results it kept. PIP starts it as soon as the page is open. */
+export async function retryRunAction(id: string) {
+  await requireAdmin();
+  const { retrySession } = await import("./curate");
+  const ok = await retrySession(id);
+  revalidatePath("/discoveries");
+  redirect(withFlash("/discoveries", ok ? "ok" : "error", ok ? "Trying again. Keep PIP open; the results will appear here." : "Nothing to retry"));
+}
+
 export async function fillDiscoveryAction(id: string, fd: FormData) {
   await requireAdmin();
   const back = discBack(fd, `/discoveries/${id}`);
