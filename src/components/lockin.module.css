@@ -168,3 +168,22 @@ background:var(--bg);color:var(--ink);font:15px/1.55 var(--f);min-height:100vh;b
 .lk .now2{position:absolute;left:0;right:0;border-top:1.5px solid var(--flag);z-index:4;pointer-events:none}
 @media (max-width:480px){.lk .lanes{grid-template-columns:42px minmax(0,1.15fr) minmax(0,1fr);column-gap:6px}.lk .scale span{right:0}.lk .card{padding:4px 6px;font-size:13px}.lk .card .it{gap:5px}.lk .three{grid-template-columns:1fr 1fr}.lk .three>:first-child{grid-column:1/-1}}
 @media (max-width:480px){.lk .card.half:not(.pray){font-size:11.5px;line-height:1.2;padding:4px}.lk .card.half:not(.pray):not(.tight) .it{flex-direction:column;gap:2px}.lk .card.half:not(.pray) .when{font-size:11px}.lk .card.half.pray{padding-inline:3px;font-size:11px}.lk .card.half.pray .it{gap:3px}.lk .card.half.pray .it input{width:13px;height:13px}.lk .card.two2 .one{white-space:normal;line-height:1.2}.lk .card.two2 .when{display:block;margin:0}.lk .card.half.pray .when{display:none}}
+
+/* LEVEL.MODE */
+.lk .vid{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.lk .vid .ch{display:block;font-size:12px;line-height:1.4;color:var(--muted)}
+.lk .play{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:9px;font-size:13px;color:var(--accent);text-decoration:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lk .play:hover{border-color:var(--accent);background:var(--accent-soft)}
+.lk .block.fwd .play{background:#fff;border-color:#f0d9a6;color:#8a5a00}
+.lk .after{margin-top:6px}
+.lk .habits,.lk .weeks{list-style:none;margin:0;padding:0}
+.lk .habits li{padding:7px 0}
+.lk .weeks{margin-top:8px}
+.lk .weeks li+li{border-top:1px solid #d3d8d4}
+.lk .wk{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:10px;padding:10px 0;text-decoration:none;font-size:15px;line-height:1.4;text-align:left;color:var(--ink);cursor:pointer}
+.lk .wk:hover span{color:var(--accent)}
+.lk .wn,.lk .wd{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lk .wk.cur .wn,.lk .wk.fin .wd{color:var(--accent)}
+.lk .chan{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:9px 0}
+.lk .chan a{text-decoration:underline;color:var(--accent);font-size:14px;margin-left:14px;text-underline-offset:3px}
+.lk .chan a:first-child{margin-left:0}

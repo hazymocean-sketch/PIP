@@ -1,14 +1,11 @@
-import Link from "next/link";
-import c from "@/components/lockin.module.css";
+import { todayDubai } from "@/lib/dubai";
+import { LAST, weekFor } from "@/lib/level";
+import { loadLevelTicks } from "@/server/lockin";
+import { LockinLevel } from "@/components/lockin-level";
 
 export const metadata = { title: "LEVEL.MODE" };
 
-export default function Level() {
-  return (<>
-    <header>
-      <div className={c.top}><span className={c.eyebrow}>LOCKIN.MODE · Mohamed</span><nav className={c.nav}><Link href="/lockin" className={c.quiet}>Menu</Link><Link href="/" className={c.quiet}>← PIP</Link></nav></div>
-      <h1>LEVEL.MODE</h1>
-    </header>
-    <section className={c.block}><div className={c.time}>6 hours a week</div><div><h3 className={c.bhead}>Saturday 6:00–9:00 PM and Sunday 3:00–6:00 PM</h3><p className={c.mnote}>Your learning plan is not added yet.</p></div></section>
-  </>);
+export default async function Level({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams, today = todayDubai(), now = weekFor(today), w = /^\d{1,2}$/.test(sp.w ?? "") ? Number(sp.w) : now;
+  return <LockinLevel week={Math.min(LAST, Math.max(1, w))} now={now} plan={sp.view === "plan"} ticks={await loadLevelTicks()} today={today} />;
 }

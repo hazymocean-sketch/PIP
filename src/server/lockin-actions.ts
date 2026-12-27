@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as S from "@/db/schema";
 import { atDubai, hhmm, isoDay } from "@/lib/dubai";
+import { isLevelItem } from "@/lib/level";
 import { isBiz, MEETING_STEPS } from "@/lib/lockin";
 import { isUuid } from "@/lib/normalize";
 import { requireAdmin } from "./auth";
@@ -29,6 +30,15 @@ export async function tickRoutine(day: string, item: string, done: boolean): Pro
   if (!isoDay(day) || !/^[a-z]{2,20}$/.test(item)) return fail("Unknown item");
   if (done) await db.insert(S.lockinTicks).values({ day, item }).onConflictDoNothing();
   else await db.delete(S.lockinTicks).where(and(eq(S.lockinTicks.day, day), eq(S.lockinTicks.item, item)));
+  revalidatePath("/lockin", "layout");
+  return { ok: true };
+}
+
+export async function tickLevel(item: string, done: boolean): Promise<Result> {
+  await requireAdmin();
+  if (!isLevelItem(item)) return fail("Unknown item");
+  if (done) await db.insert(S.levelTicks).values({ item }).onConflictDoNothing();
+  else await db.delete(S.levelTicks).where(eq(S.levelTicks.item, item));
   revalidatePath("/lockin", "layout");
   return { ok: true };
 }

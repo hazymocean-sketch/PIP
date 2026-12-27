@@ -1,16 +1,11 @@
 import Link from "next/link";
 import { label, todayDubai } from "@/lib/dubai";
-import { dayKey, workStats } from "@/lib/lockin";
+import { nextSession } from "@/lib/level";
+import { workStats } from "@/lib/lockin";
 import { loadItems } from "@/server/lockin";
 import { pushPublicKey } from "@/server/lockin-push";
 import { LockinReminders } from "@/components/lockin-reminders";
 import c from "@/components/lockin.module.css";
-
-/** Next learning slot: Saturday 6–9 PM or Sunday 3–6 PM. */
-function nextLearning(today: string) {
-  const k = dayKey(today);
-  return k === "sat" ? "Today 6:00–9:00 PM" : k === "sun" ? "Today 3:00–6:00 PM" : "Next: Saturday 6:00–9:00 PM";
-}
 
 export default async function LockinMenu() {
   const today = todayDubai();
@@ -23,7 +18,7 @@ export default async function LockinMenu() {
     </header>
     <div className={c.modes}>
       <Link href="/lockin/agenda" className={c.mode}><b>Agenda</b><span>Work tasks from PIP, your routine and prayer times, day by day.</span><em>Today: {s.total ? `${s.done} of ${s.total} work tasks done` : "no work tasks yet"}</em></Link>
-      <Link href="/lockin/level" className={c.mode}><b>LEVEL.MODE</b><span>Your 2027 learning plan.</span><em>{nextLearning(today)}</em></Link>
+      <Link href="/lockin/level" className={c.mode}><b>LEVEL.MODE</b><span>Your 2027 learning plan.</span><em>{nextSession(today)}</em></Link>
     </div>
     <LockinReminders publicKey={key} />
   </>);

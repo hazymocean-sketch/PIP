@@ -2,7 +2,7 @@ import "server-only";
 /** LOCKIN.MODE data: PIP's own tasks and meetings, the routine ticks, and Dubai prayer times. */
 import { and, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { appSettings, lockinTicks, prayerTimes } from "@/db/schema";
+import { appSettings, levelTicks, lockinTicks, prayerTimes } from "@/db/schema";
 import { addDays, addMonths, dayOf, minutes, timeOf, todayDubai } from "@/lib/dubai";
 import { BIZ, followUpNudge, isBiz, morningBrief, type Biz, type Item, type Prayers } from "@/lib/lockin";
 import { taskDaySql } from "./project-state";
@@ -42,6 +42,8 @@ export async function loadItems(from: string, to: string): Promise<Item[]> {
 export async function loadTicks(from: string, to: string): Promise<string[]> {
   return (await db.select().from(lockinTicks).where(and(gte(lockinTicks.day, from), lte(lockinTicks.day, to)))).map((r) => `${r.day}|${r.item}`);
 }
+
+export const loadLevelTicks = async () => (await db.select({ item: levelTicks.item }).from(levelTicks)).map((r) => r.item);
 
 /* ── Prayer times ── */
 const SOURCE = "https://api.aladhan.com/v1/calendar"; // method 16 = Dubai

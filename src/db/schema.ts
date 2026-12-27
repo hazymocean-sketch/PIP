@@ -698,6 +698,12 @@ export const lockinTicks = pgTable("lockin_ticks", {
   doneAt: timestamp("done_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.day, t.item] })]);
 
+/** LEVEL.MODE ticks: a YouTube id, or r1 / a1 / b1 (see src/lib/level.ts). */
+export const levelTicks = pgTable("level_ticks", {
+  item: text("item").primaryKey(),
+  doneAt: timestamp("done_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Dubai prayer times ("HH:MM"), refreshed from the source every day. */
 export const prayerTimes = pgTable("prayer_times", {
   day: date("day").primaryKey(),
