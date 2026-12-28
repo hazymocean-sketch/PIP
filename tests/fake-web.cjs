@@ -1,0 +1,16 @@
+// Browser test only: answers for Tavily and Anthropic so a whole search can run without keys. Load with NODE_OPTIONS="--require ./tests/fake-web.cjs".
+const real = globalThis.fetch, J = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const P = [["Sample Beach Hotel", "5-star hotel", "Dubai Islands, Dubai", "fit_out", "is in fit-out", "March 2027", "Sample Contracting"], ["Sample Marina Residences", "branded residences", "Dubai Marina", "under_construction", "is under construction", "Q3 2027", "Sample Contracting"], ["Sample Business Tower", "office tower", "Business Bay, Dubai", "under_construction", "is under construction", "Q1 2028", "Second Builder"], ["Sample Island Resort", "resort", "Ras Al Khaimah", "tendering", "is tendering", "2029", null]];
+const text = (x) => `${x[0]} is a ${x[1]} in ${x[2]} developed by Sample Developer. ${x[0]} ${x[4]} and will open in ${x[5]}. ${x[6] ? `The main contractor is ${x[6]}.` : ""}`;
+const url = (x) => `https://news.example.com/2026/11/02/${x[0].toLowerCase().replace(/ /g, "-")}`;
+globalThis.fetch = async (u, o) => {
+  const s = String(u?.url ?? u); if (!/api\.(tavily|anthropic)\.com/.test(s)) return real(u, o); await wait(500); const b = JSON.parse(o.body);
+  if (/tavily/.test(s)) { if (/Broken/.test(b.query)) return new Response("down", { status: 500 }); if (!/"Sample/.test(b.query)) return J({ results: [] }); const one = P.filter((x) => b.query.includes(x[0]));
+    return J({ results: (one.length ? one : P).map((x) => ({ title: x[0], url: url(x), content: text(x), raw_content: text(x), published_date: "2026-11-02" })) }); }
+  const p = b.messages[0].content, out = (v) => J({ content: [{ type: "text", text: JSON.stringify(v) }] });
+  if (/one company or place/.test(b.system)) return out([...p.matchAll(/^\[(\d+)\] (.*)\nURL/gm)].map((m, k) => ({ i: +m[1], projects: [{ name: m[2], theirs: true, in_uae: true, sector: "hotels-resorts" }, ...(k ? [] : [{ name: "Sample Gardens", theirs: true, in_uae: true, finished: true }])] })));
+  const x = P.find((x) => p.startsWith(`Project: ${x[0]} (`)), n = (q) => [...p.matchAll(/^\[(\d+)\] .*\nhttps?:[^\n]*\n[^\n]*\n(.*)/gm)].find((m) => m[2].includes(q))?.[1] ?? 0;
+  if (/extract construction/.test(b.system)) return out(!x ? [] : [["type", x[1], `${x[0]} is a ${x[1]} in`], ["location", x[2], `in ${x[2]} developed by`], ["developer", "Sample Developer", "developed by Sample Developer"], ["stage", x[3], `${x[0]} ${x[4]}`], ["opening", x[5], `will open in ${x[5]}`], ...(x[6] ? [["main_contractor", x[6], `The main contractor is ${x[6]}`]] : [])].map(([f, v, q], i) => ({ i, f, v, q, p: +n(q) })));
+  if (/sceptical/.test(b.system)) return out({ real: true, in_uae: true, about: [...p.matchAll(/^\[P(\d+)\]/gm)].map((m) => +m[1]), claims: [...p.matchAll(/^\[(\d+)\] \w+ =/gm)].map((m) => ({ i: +m[1], ok: true })) });
+  return out([...p.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => ({ i: +m[1], summary: `${m[2]} is planned by Sample Developer.`, interior_scope: true, why: "Rooms and public areas still need furniture.", entry_points: [{ venture: "Calibro", how: "Room furniture" }, { venture: "MOOG", how: "Lobby special finishes" }], score: 80 })));
+};

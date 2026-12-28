@@ -88,7 +88,7 @@ export const DISCOVERY_KIND = o([
 ]);
 
 export const RESEARCH_KIND = o([
-  ["discovery", "Discovery search"], ["project", "Project research"], ["company", "Developer / company research"],
+  ["discovery", "Discovery search"], ["lookup", "Research by name"], ["project", "Project research"], ["company", "Developer / company research"],
   ["announcement", "Announcement investigation"], ["stakeholders", "Stakeholder identification"],
   ["status", "Status update"], ["procurement", "Procurement / tender search"],
 ]);
@@ -120,3 +120,11 @@ export function label(opts: Option[], value: string | null | undefined, fallback
   if (!value) return fallback;
   return opts.find((x) => x.value === value)?.label ?? value;
 }
+
+/** Research: what kind of name is being looked up. */
+export const LOOKUP_WHO = o([
+  ["developer", "Developer"], ["contractor", "Contractor"], ["designer", "Designer or consultant"],
+  ["operator", "Hotel operator"], ["project", "One project"], ["area", "Area or masterplan"],
+]);
+export const LOOKUP_EMIRATES = ["Dubai", "Abu Dhabi", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"];
+export const LOOKUP_HANDOVER = o([["", "From today onwards"], ["2027", "2027"], ["2028", "2028"], ["2029", "2029"], ["2030", "2030 or later"]]);

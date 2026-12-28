@@ -809,3 +809,10 @@ export async function deleteWonLog(id: string, wonId: string, tab: string) {
   revalidateWon(wonId);
   redirect(wonDone(wonId, tab, { k: "ok", m: "Entry removed" }));
 }
+
+/* ───────────── Research by name ───────────── */
+export async function deleteLookupAction(id: string) {
+  await requireAdmin();
+  const { deleteLookup } = await import("./lookup"); await deleteLookup(id);
+  redirect(withFlash("/research", "ok", "Name removed. Projects you saved are kept."));
+}

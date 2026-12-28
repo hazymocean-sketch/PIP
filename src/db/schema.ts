@@ -268,7 +268,7 @@ export const researchSessions = pgTable("research_sessions", {
   report: text("report"),
   checklist: jsonb("checklist").$type<{ q: string; answer?: string; basis?: string }[]>(),
   /** Saved progress of an AI-picked discovery run, so it can stop and carry on; keeps the near misses once it is done. */
-  candidates: jsonb("candidates").$type<import("@/server/curate").RunState>(),
+  candidates: jsonb("candidates").$type<import("@/server/curate").RunState>(), // kind "lookup" keeps a LookupState here (see server/lookup.ts)
   projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
   companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
   agentRunId: uuid("agent_run_id"),

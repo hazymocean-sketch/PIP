@@ -13,8 +13,8 @@ const go = (u) => p.goto(base + u);
 await go("/login"); await p.fill("#email", "admin@pip.local"); await p.fill("#password", "LocalTest-Pass123");
 await Promise.all([p.waitForURL(base + "/", { waitUntil: "commit" }), p.click("button[type=submit]")]);
 
-await t("menu: no News or Research, Live project management last in Pipeline", async () => {
-  const nav = await p.locator(".nav").innerText(); is(!/News|Research/.test(nav), nav); is(/Network\s+(\d+\s+)?Live project management/.test(nav), nav); is(/Dashboard/.test(nav), "Dashboard");
+await t("menu: no News, Research under Discover, Live project management last in Pipeline", async () => {
+  const nav = await p.locator(".nav").innerText(); is(!/News/.test(nav) && /Discover\s+(\d+\s+)?Research/.test(nav), nav); is(/Network\s+(\d+\s+)?Live project management/.test(nav), nav); is(/Dashboard/.test(nav), "Dashboard");
 });
 await t("dashboard: overdue first, fits the screen, ticking removes it", async () => {
   const list = p.locator("section[aria-labelledby=dash-today] .dash-i"); is(/Overdue/i.test(await list.first().innerText()), "overdue first"); await shot("1-dashboard");

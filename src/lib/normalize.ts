@@ -58,3 +58,9 @@ export function sourceFromUrl(url: string | null | undefined): string | null {
 export function isUuid(v: unknown): v is string {
   return typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 }
+
+/** "Phase 1" and "Phase 2", or "Tower A2" and "Tower A3", are different projects however alike the names look. */
+export function sameNumbers(a: string, b: string): boolean {
+  const n = (s: string) => (normalizeName(s).match(/\d+/g) ?? []).map(Number).sort((x, y) => x - y).join();
+  return n(a) === n(b);
+}

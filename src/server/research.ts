@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { discoveries, projectCompanies, projectVentures, projects, researchSessions, sectors, sources, companies } from "@/db/schema";
 import { getSearchProvider } from "@/server/ai/providers";
 import { emitEvent } from "./core";
-import { normalizeName, normalizeUrl, sourceFromUrl, toIsoDate } from "@/lib/normalize";
+import { normalizeName, normalizeUrl, sameNumbers, sourceFromUrl, toIsoDate } from "@/lib/normalize";
 
 /** Possible duplicate projects for a name (trigram similarity + containment). */
 export async function findDuplicateProjects(name: string, excludeId?: string) {
@@ -246,7 +246,7 @@ export async function queueForChecking(results: { title: string; url: string; sn
 /** The project this name most likely already is (same name, or very similar). Used to avoid saving duplicates. */
 export async function existingProjectFor(name: string) {
   const n = normalizeName(name);
-  const [hit] = (await findDuplicateProjects(name)).filter((r) => normalizeName(r.name) === n || Number(r.score) >= 0.7);
+  const [hit] = (await findDuplicateProjects(name)).filter((r) => normalizeName(r.name) === n || (Number(r.score) >= 0.7 && sameNumbers(r.name, name)));
   return hit ?? null;
 }
 
